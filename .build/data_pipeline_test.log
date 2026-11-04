@@ -1,0 +1,253 @@
+/Users/mahabub/.matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /var/folders/w4/1x4p2_k539g6bthdpd_ygmdc0000gn/T/matplotlib-uywzjurx because there was an issue with the default path (/Users/mahabub/.matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+
+Fontconfig error: No writable cache directories
+	/opt/homebrew/var/cache/fontconfig
+	/Users/mahabub/.cache/fontconfig
+	/Users/mahabub/.fontconfig
+Matplotlib is building the font cache; this may take a moment.
+CUDA unavailable: CPU supported for tests; full pretrained experiments may be very slow.
+Run mode: standard Output: /Users/mahabub/Desktop/Bangla Common sense/.build/local_data_validation
+torch           2.15.0
+normalizer       0.0.1
+transformers    4.57.6
+accelerate      1.15.0
+pandas           2.2.3
+numpy            2.3.5
+scikit-learn     1.9.1
+scipy           1.18.1
+matplotlib      3.11.2
+seaborn         0.13.2
+openpyxl         3.1.5
+tqdm            4.70.1
+nbformat        5.11.1
+Name: installed_version, dtype: object
+Dataset: /Users/mahabub/Desktop/XCommonsense-BN A Bangla Commonsense Reasoning Dat/Thesis Final Dataset-EXL.xlsx Sheet: gsheet Shape: (1003, 8)
+Columns: ['Category', 'Question (Bangla)', 'Option A', 'Option B', 'Option C', 'Option D', 'Correct Option', 'Explanation (Bangla)']
+  Category  ...                            Explanation (Bangla)
+0   Causal  ...  কারণ ভিজে যাওয়ার পর শুকনো কাপড় পরা প্রয়োজন।
+1   Causal  ...                 কারণ সমস্যায় সাহায্য প্রয়োজন।
+2   Causal  ...                 কারণ সমস্যায় সাহায্য প্রয়োজন।
+3   Causal  ...                 কারণ সমস্যায় সাহায্য প্রয়োজন।
+4   Causal  ...                 কারণ সমস্যায় সাহায্য প্রয়োজন।
+
+[5 rows x 8 columns]
+                      null_values
+Category                        0
+Question (Bangla)               0
+Option A                        0
+Option B                        0
+Option C                        0
+Option D                        0
+Correct Option                  0
+Explanation (Bangla)            0
+             examples
+Category             
+Causal            285
+Physical          262
+Intentional       234
+Temporal          126
+Social             96
+                examples
+Correct Option          
+A                    306
+B                    346
+C                    181
+D                    170
+Specification discrepancies: None
+{
+  "dataset_sha256": "e59051f82d3d386207da13242438571f7c2fee3eb878d8735636803577ed3b07",
+  "sheet": "gsheet",
+  "raw_rows": 1003,
+  "columns": [
+    "Category",
+    "Question (Bangla)",
+    "Option A",
+    "Option B",
+    "Option C",
+    "Option D",
+    "Correct Option",
+    "Explanation (Bangla)"
+  ],
+  "null_counts": {
+    "Category": 0,
+    "Question (Bangla)": 0,
+    "Option A": 0,
+    "Option B": 0,
+    "Option C": 0,
+    "Option D": 0,
+    "Correct Option": 0,
+    "Explanation (Bangla)": 0
+  },
+  "category_counts": {
+    "Causal": 285,
+    "Physical": 262,
+    "Intentional": 234,
+    "Temporal": 126,
+    "Social": 96
+  },
+  "label_counts": {
+    "B": 346,
+    "A": 306,
+    "C": 181,
+    "D": 170
+  },
+  "unique_questions_raw": 993,
+  "unique_explanations_raw": 336,
+  "duplicate_rows_raw": 0,
+  "discrepancies": [],
+  "included_rows": 1003,
+  "quarantined_rows": 0,
+  "normalized_duplicate_questions": 10,
+  "flag_counts": {
+    "short_explanation": 226,
+    "generic_explanation_requires_semantic_review": 534,
+    "repeated_options": 11,
+    "correct_answer_repeated_ambiguous_position": 11,
+    "duplicate_question": 19,
+    "duplicate_question_different_answer_set": 19,
+    "duplicate_question_different_correct_text_review": 13
+  }
+}
+Flags identify review candidates, not proven annotation errors. Labels have not been changed.
+                                   original  ...                       BanglaBERT_official
+0   ভিজে যায় এর সময় মানুষ সাধারণত কী করে?  ...   ভিজে যায় এর সময় মানুষ সাধারণত কী করে?
+1             ব্যাগ হারায় হলে কী করা উচিত?  ...             ব্যাগ হারায় হলে কী করা উচিত?
+2            হাত নোংরা হয় হলে কী করা উচিত?  ...            হাত নোংরা হয় হলে কী করা উচিত?
+3     কেউ ব্যাগ হারায় হলে তার কী করা উচিত?  ...     কেউ ব্যাগ হারায় হলে তার কী করা উচিত?
+4  কেউ কাপড় ময়লা হয় হলে তার কী করা উচিত?  ...  কেউ কাপড় ময়লা হয় হলে তার কী করা উচিত?
+
+[5 rows x 3 columns]
+   pattern_id          answer_text  count
+0        P001         সাহায্য নেয়    175
+1        P002  বিশেষ বৈশিষ্ট্য আছে    172
+2        P003         উন্নতির জন্য    120
+3        P004        বিশেষ কাজ করে     39
+4        P005           সম্মান করে     29
+5        P006               ঠান্ডা     20
+6        P007                  গরম     17
+7        P008     স্বাস্থ্যের জন্য     12
+8        P009   রোগীদের সেবার জন্য     11
+9        P010    ফসল উৎপাদনের জন্য     11
+10       P011   জ্ঞান বিতরণের জন্য     11
+11       P012       ডাক্তার দেখায়     10
+12       P013        গরম কাপড় পরে     10
+13       P014               ঘুমায়     10
+14       P015    শিক্ষা লাভের জন্য      9
+   pattern_id distractor_text  count
+0        P001            খেলে    154
+1        P002    ঘুমানোর জন্য    135
+2        P003            নাচে    123
+3        P004        গান গায়    120
+4        P005   বিনোদনের জন্য    120
+5        P006    ঘুমিয়ে পড়ে    116
+6        P007     সিনেমা দেখে    109
+7        P008         বই পড়ে    106
+8        P009      রাগের জন্য    106
+9        P010      খেলার জন্য     99
+10       P011     কষ্টের জন্য     93
+11       P012           গ্যাস     86
+12       P013             তরল     84
+13       P014             গরম     81
+14       P015            শক্ত     80
+   pattern_id                                     explanation  count
+0        P001                 কারণ সমস্যায় সাহায্য প্রয়োজন।    175
+1        P002    কারণ প্রতিটি বস্তুর নিজস্ব বৈশিষ্ট্য রয়েছে।    172
+2        P003      কারণ সব কাজের পেছনে উন্নতির উদ্দেশ্য থাকে।    119
+3        P004                কারণ সময় অনুযায়ী কাজ করা উচিত।     39
+4        P005           কারণ সবার সাথে ভদ্র ব্যবহার করা উচিত।     29
+5        P006                   কারণ বরফ হিমাঙ্কের নিচে থাকে।     14
+6        P007                  কারণ আগুন উচ্চ তাপমাত্রার উৎস।     13
+7        P008                  কারণ ব্যায়াম শরীর সুস্থ রাখে।     12
+8        P009            কারণ ডাক্তারদের কাজ মানুষের চিকিৎসা।     11
+9        P010        কারণ কৃষিকাজের মাধ্যমে খাদ্য উৎপাদন হয়।     11
+10       P011          কারণ শিক্ষকদের দায়িত্ব শিক্ষা দেওয়া।     11
+11       P012             কারণ পড়াশোনা জ্ঞান অর্জনের মাধ্যম।      9
+12       P013                    কারণ রাত হচ্ছে ঘুমানোর সময়।      8
+13       P014  কারণ ভিজে যাওয়ার পর শুকনো কাপড় পরা প্রয়োজন।      5
+14       P015       কারণ তৃষ্ণা মেটাতে পানি পান করা প্রয়োজন।      5<string>:182: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+<string>:182: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+<string>:182: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+<string>:182: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+<string>:182: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+
+category    Causal  Intentional  Physical  Social  Temporal
+split                                                      
+train          199          164       184      68        88
+validation      43           35        39      14        19
+test            43           35        39      14        19
+label         A    B    C    D
+split                         
+train       218  251  123  111
+validation   48   49   28   25
+test         40   46   30   34
+Locked split ID: 4b7117e1a27d89e5d80c Rows: {'train': 703, 'validation': 150, 'test': 150} Groups: 896 Largest group: 4
+Rationale supervision: {'mode': 'exploratory', 'eligible_training_rows': 299, 'training_repeat_limit': 36, 'verified_available': 0, 'status': 'automatically_filtered_unverified'}
+Semantic counterfactual data: {'status': 'unavailable', 'approved_count': 0, 'reason': 'No reviewed CSV attached'}
+Reviewed hard distractor data: {'status': 'unavailable', 'approved_count': 0, 'reason': 'No reviewed CSV attached'}
+Dataset checks passed after execution: schema, labels, missing-value handling, group isolation, all five categories per split.

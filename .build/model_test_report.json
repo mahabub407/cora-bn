@@ -1,0 +1,59 @@
+{
+  "architecture": {
+    "status": "passed",
+    "device": "cpu",
+    "tests": [
+      {
+        "model": "banglabert_standard",
+        "forward_backward": "passed",
+        "permutation_max_difference": 0.0,
+        "device": "cpu",
+        "weights": "tiny random test-only configuration"
+      },
+      {
+        "model": "banglabert_cora",
+        "forward_backward": "passed",
+        "permutation_max_difference": 1.1920928955078125e-07,
+        "device": "cpu",
+        "weights": "tiny random test-only configuration"
+      },
+      {
+        "model": "mbert_standard",
+        "forward_backward": "passed",
+        "permutation_max_difference": 0.0,
+        "device": "cpu",
+        "weights": "tiny random test-only configuration"
+      },
+      {
+        "model": "distilbert_standard",
+        "forward_backward": "passed",
+        "permutation_max_difference": 0.0,
+        "device": "cpu",
+        "weights": "tiny random test-only configuration"
+      },
+      {
+        "test": "native_tokenizer_dynamic_collation_portable_reload",
+        "status": "passed",
+        "max_logit_difference": 0.0
+      }
+    ],
+    "scope": "tiny random selected-family architecture tests, not pretrained research training"
+  },
+  "training": [
+    {
+      "kind": "standard",
+      "tail_accumulation_training": "passed",
+      "completed_resume": "passed",
+      "epoch_resume": "passed",
+      "portable_reload": "passed"
+    },
+    {
+      "kind": "cora",
+      "tail_accumulation_training": "passed",
+      "completed_resume": "passed",
+      "epoch_resume": "passed",
+      "portable_reload": "passed"
+    }
+  ],
+  "scope": "Synthetic tiny random weights only. No pretrained GPU research experiment."
+}

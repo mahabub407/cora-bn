@@ -1,0 +1,90 @@
+{
+  "dataset_sha256": "e59051f82d3d386207da13242438571f7c2fee3eb878d8735636803577ed3b07",
+  "sheet": "gsheet",
+  "raw_rows": 1003,
+  "columns": [
+    "Category",
+    "Question (Bangla)",
+    "Option A",
+    "Option B",
+    "Option C",
+    "Option D",
+    "Correct Option",
+    "Explanation (Bangla)"
+  ],
+  "null_counts": {
+    "Category": 0,
+    "Question (Bangla)": 0,
+    "Option A": 0,
+    "Option B": 0,
+    "Option C": 0,
+    "Option D": 0,
+    "Correct Option": 0,
+    "Explanation (Bangla)": 0
+  },
+  "category_counts": {
+    "Causal": 285,
+    "Physical": 262,
+    "Intentional": 234,
+    "Temporal": 126,
+    "Social": 96
+  },
+  "label_counts": {
+    "B": 346,
+    "A": 306,
+    "C": 181,
+    "D": 170
+  },
+  "unique_questions_raw": 993,
+  "unique_explanations_raw": 336,
+  "duplicate_rows_raw": 0,
+  "discrepancies": [],
+  "included_rows": 1003,
+  "quarantined_rows": 0,
+  "normalized_duplicate_questions": 10,
+  "flag_counts": {
+    "short_explanation": 226,
+    "generic_explanation_requires_semantic_review": 534,
+    "repeated_options": 11,
+    "correct_answer_repeated_ambiguous_position": 11,
+    "duplicate_question": 19,
+    "duplicate_question_different_answer_set": 19,
+    "duplicate_question_different_correct_text_review": 13
+  },
+  "split": {
+    "dataset_sha256": "e59051f82d3d386207da13242438571f7c2fee3eb878d8735636803577ed3b07",
+    "seed": 42,
+    "near_duplicate_threshold": 0.88,
+    "method": "char_wb TF-IDF (3,5), cosine connected components, seeded category-aware greedy allocation and whole-group local refinement",
+    "ratios": [
+      0.7,
+      0.15,
+      0.15
+    ],
+    "split_id": "4b7117e1a27d89e5d80c",
+    "group_count": 896,
+    "largest_group": 4,
+    "counts": {
+      "train": 703,
+      "validation": 150,
+      "test": 150
+    }
+  },
+  "rationale": {
+    "mode": "exploratory",
+    "eligible_training_rows": 299,
+    "training_repeat_limit": 36,
+    "verified_available": 0,
+    "status": "automatically_filtered_unverified"
+  },
+  "semantic_counterfactuals": {
+    "status": "unavailable",
+    "approved_count": 0,
+    "reason": "No reviewed CSV attached"
+  },
+  "human_reviewed_hard_distractors": {
+    "status": "unavailable",
+    "approved_count": 0,
+    "reason": "No reviewed CSV attached"
+  }
+}

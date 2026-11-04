@@ -1,0 +1,473 @@
+{
+  "source_path": "/Users/mahabub/Desktop/XCommonsense-BN A Bangla Commonsense Reasoning Dat/Thesis Final Dataset-EXL.xlsx",
+  "source_sha256": "e59051f82d3d386207da13242438571f7c2fee3eb878d8735636803577ed3b07",
+  "workbook_sheets": [
+    "gsheet"
+  ],
+  "inspected_sheet": "gsheet",
+  "rows": 1003,
+  "columns": [
+    "Category",
+    "Question (Bangla)",
+    "Option A",
+    "Option B",
+    "Option C",
+    "Option D",
+    "Correct Option",
+    "Explanation (Bangla)"
+  ],
+  "dtypes": {
+    "Category": "object",
+    "Question (Bangla)": "object",
+    "Option A": "object",
+    "Option B": "object",
+    "Option C": "object",
+    "Option D": "object",
+    "Correct Option": "object",
+    "Explanation (Bangla)": "object"
+  },
+  "category_counts": {
+    "Causal": 285,
+    "Physical": 262,
+    "Intentional": 234,
+    "Temporal": 126,
+    "Social": 96
+  },
+  "correct_option_counts": {
+    "B": 346,
+    "A": 306,
+    "C": 181,
+    "D": 170
+  },
+  "missing_values": {
+    "Category": 0,
+    "Question (Bangla)": 0,
+    "Option A": 0,
+    "Option B": 0,
+    "Option C": 0,
+    "Option D": 0,
+    "Correct Option": 0,
+    "Explanation (Bangla)": 0
+  },
+  "empty_normalized_fields": {
+    "Category": 0,
+    "Question (Bangla)": 0,
+    "Option A": 0,
+    "Option B": 0,
+    "Option C": 0,
+    "Option D": 0,
+    "Correct Option": 0,
+    "Explanation (Bangla)": 0
+  },
+  "invalid_answer_options": [],
+  "exact_duplicate_rows_after_first": 0,
+  "normalized_duplicate_rows_after_first": 0,
+  "unique_normalized_questions": 993,
+  "repeated_normalized_question_occurrences_after_first": 10,
+  "normalized_question_groups_with_repeats": 9,
+  "question_groups_with_different_correct_letters": 4,
+  "question_groups_with_different_correct_answer_text": 6,
+  "conflicting_labels_for_identical_question_and_ordered_options": 0,
+  "conflicting_same_input_details": [],
+  "duplicate_question_details": [
+    {
+      "question": "ডাক্তার কেন রোগী দেখে?",
+      "count": 2,
+      "excel_rows": [
+        947,
+        1002
+      ],
+      "correct_option_letters": [
+        "B",
+        "B"
+      ],
+      "correct_answer_texts": [
+        "চিকিৎসার জন্য",
+        "চিকিৎসার জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": false,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন কাজ করে?",
+      "count": 2,
+      "excel_rows": [
+        792,
+        979
+      ],
+      "correct_option_letters": [
+        "B",
+        "B"
+      ],
+      "correct_answer_texts": [
+        "উন্নতির জন্য",
+        "অর্থ উপার্জনের জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন গাছ লাগায়?",
+      "count": 2,
+      "excel_rows": [
+        977,
+        1000
+      ],
+      "correct_option_letters": [
+        "B",
+        "B"
+      ],
+      "correct_answer_texts": [
+        "পরিবেশ রক্ষার জন্য",
+        "পরিবেশ রক্ষার জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": false,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন দান করে?",
+      "count": 2,
+      "excel_rows": [
+        828,
+        955
+      ],
+      "correct_option_letters": [
+        "A",
+        "A"
+      ],
+      "correct_answer_texts": [
+        "উন্নতির জন্য",
+        "সাহায্যের জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন পড়াশোনা করে?",
+      "count": 2,
+      "excel_rows": [
+        837,
+        963
+      ],
+      "correct_option_letters": [
+        "D",
+        "A"
+      ],
+      "correct_answer_texts": [
+        "উন্নতির জন্য",
+        "ভবিষ্যৎ গড়ার জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন প্রার্থনা করে?",
+      "count": 2,
+      "excel_rows": [
+        822,
+        969
+      ],
+      "correct_option_letters": [
+        "A",
+        "B"
+      ],
+      "correct_answer_texts": [
+        "উন্নতির জন্য",
+        "আল্লাহর কাছে সাহায্য চাওয়ার জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "মানুষ কেন ব্যায়াম করে?",
+      "count": 2,
+      "excel_rows": [
+        806,
+        950
+      ],
+      "correct_option_letters": [
+        "B",
+        "A"
+      ],
+      "correct_answer_texts": [
+        "স্বাস্থ্যের জন্য",
+        "সুস্থ থাকার জন্য"
+      ],
+      "categories": [
+        "Intentional",
+        "Intentional"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "রাতে মানুষ সাধারণত কী করে?",
+      "count": 2,
+      "excel_rows": [
+        323,
+        412
+      ],
+      "correct_option_letters": [
+        "B",
+        "B"
+      ],
+      "correct_answer_texts": [
+        "ঘুমায়",
+        "ঘুমায়"
+      ],
+      "categories": [
+        "Temporal",
+        "Temporal"
+      ],
+      "different_correct_answer_text": false,
+      "identical_ordered_options": false
+    },
+    {
+      "question": "শীতকালে মানুষ কী পরে?",
+      "count": 3,
+      "excel_rows": [
+        350,
+        354,
+        411
+      ],
+      "correct_option_letters": [
+        "C",
+        "B",
+        "C"
+      ],
+      "correct_answer_texts": [
+        "গরম কাপড় পরে",
+        "শীতের কাপড়",
+        "গরম কাপড়"
+      ],
+      "categories": [
+        "Temporal",
+        "Temporal",
+        "Temporal"
+      ],
+      "different_correct_answer_text": true,
+      "identical_ordered_options": false
+    }
+  ],
+  "rows_with_duplicate_option_text": 11,
+  "rows_with_correct_answer_text_duplicated_across_options": 11,
+  "duplicate_option_details": [
+    {
+      "excel_row": 308,
+      "question": "মধ্যরাতে কী করা হয়?",
+      "options": [
+        "ঘুমায়",
+        "ঘুমায়",
+        "পড়ে",
+        "খেলে"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 323,
+      "question": "রাতে মানুষ সাধারণত কী করে?",
+      "options": [
+        "কাজ করে",
+        "ঘুমায়",
+        "রান্না করে",
+        "ঘুমায়"
+      ],
+      "correct_option": "B",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 329,
+      "question": "গভীর রাতে মানুষ সাধারণত কী করে?",
+      "options": [
+        "কাজ করে",
+        "ঘুমায়",
+        "খেলে",
+        "ঘুমায়"
+      ],
+      "correct_option": "B",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 330,
+      "question": "রাত ১২টায় কী করা হয়?",
+      "options": [
+        "ঘুমায়",
+        "খেলে",
+        "পরিষ্কার করে",
+        "ঘুমায়"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 541,
+      "question": "বরফ কোন অবস্থায় থাকে?",
+      "options": [
+        "গরম",
+        "ঠান্ডা",
+        "নরম",
+        "ঠান্ডা"
+      ],
+      "correct_option": "B",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 632,
+      "question": "আগুন এর শক্তিত কী?",
+      "options": [
+        "গরম",
+        "মিষ্টি",
+        "তরল",
+        "গরম"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 641,
+      "question": "আগুন এর গন্ধ কী?",
+      "options": [
+        "গরম",
+        "গরম",
+        "ঠান্ডা",
+        "তরল"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 654,
+      "question": "আগুন এর আকার কী?",
+      "options": [
+        "গরম",
+        "গরম",
+        "তিক্ত",
+        "শক্ত"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 658,
+      "question": "আগুন কেমন দেখায়?",
+      "options": [
+        "গরম",
+        "ঠান্ডা",
+        "গরম",
+        "গ্যাস"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 662,
+      "question": "আগুন এর ওজন কী?",
+      "options": [
+        "তিক্ত",
+        "গরম",
+        "গরম",
+        "তরল"
+      ],
+      "correct_option": "B",
+      "correct_answer_repeated": true
+    },
+    {
+      "excel_row": 707,
+      "question": "বরফ কেমন গন্ধ?",
+      "options": [
+        "ঠান্ডা",
+        "মিষ্টি",
+        "ঠান্ডা",
+        "গরম"
+      ],
+      "correct_option": "A",
+      "correct_answer_repeated": true
+    }
+  ],
+  "normalized_question_character_length": {
+    "count": 1003.0,
+    "mean": 25.733798604187438,
+    "std": 7.821991889096528,
+    "min": 11.0,
+    "25%": 20.0,
+    "50%": 25.0,
+    "75%": 32.0,
+    "max": 46.0
+  },
+  "example_rows": [
+    {
+      "Category": "Causal",
+      "Question (Bangla)": "ভিজে যায় এর সময় মানুষ সাধারণত কী করে?",
+      "Option A": "সিনেমা দেখে",
+      "Option B": "বই পড়ে",
+      "Option C": "ঘুমিয়ে পড়ে",
+      "Option D": "কাপড় বদলায়",
+      "Correct Option": "D",
+      "Explanation (Bangla)": "কারণ ভিজে যাওয়ার পর শুকনো কাপড় পরা প্রয়োজন।"
+    },
+    {
+      "Category": "Causal",
+      "Question (Bangla)": "ব্যাগ হারায় হলে কী করা উচিত?",
+      "Option A": "নাচে",
+      "Option B": "সাহায্য নেয়",
+      "Option C": "গান গায়",
+      "Option D": "সিনেমা দেখে",
+      "Correct Option": "B",
+      "Explanation (Bangla)": "কারণ সমস্যায় সাহায্য প্রয়োজন।"
+    },
+    {
+      "Category": "Causal",
+      "Question (Bangla)": "হাত নোংরা হয় হলে কী করা উচিত?",
+      "Option A": "সাহায্য নেয়",
+      "Option B": "সিনেমা দেখে",
+      "Option C": "ঘুমিয়ে পড়ে",
+      "Option D": "খেলে",
+      "Correct Option": "A",
+      "Explanation (Bangla)": "কারণ সমস্যায় সাহায্য প্রয়োজন।"
+    }
+  ],
+  "requested_tac_required_columns": [
+    "Sentence",
+    "Sentiment",
+    "Story with Violence",
+    "Story without Violence"
+  ],
+  "requested_tac_missing_columns": [
+    "Sentence",
+    "Sentiment",
+    "Story with Violence",
+    "Story without Violence"
+  ],
+  "task_compatibility": "This is a Bangla commonsense multiple-choice question-answering dataset. It does not contain racism/body-shaming labels or harsh/neutral narrative columns required by the supplied TAC-Bangla specification.",
+  "audit_notes": [
+    "Only the user-supplied workbook was inspected. No external dataset was searched or substituted.",
+    "Source workbook was not modified.",
+    "Repeated questions with different answer letters do not alone establish label conflict because answer option ordering and option text may change.",
+    "Semantic correctness of questions, options, explanations, and answer keys has not been established by this structural audit."
+  ]
+}
