@@ -42,12 +42,12 @@
 # | E5 | Multilingual DistilBERT | Full SACR-BN |
 # | **E6** | **BanglaBERT** | **Full SACR-BN (primary proposed model)** |
 # | A0–A6 | BanglaBERT | Component ablations (A0 ≡ E3, A6 ≡ E6 — reused, not retrained) |
-# | S1 | BanglaBERT | Supplementary: full SACR-BN with *unweighted* BCE (class-weighting effect) |
+# | S1 | BanglaBERT | Supplementary: full SACR-BN with E6's settings but the other BCE variant (class-weighting effect) |
 #
 # ## Research-integrity rules enforced in code
 #
 # * One group-aware split (seed 42) is created once, persisted and reused by every model, seed and ablation. Records sharing a valid pHash or an identical normalized text never cross partitions.
-# * Training data → fitting (including positive-class weights). Validation data → checkpoint selection (macro-F1 at threshold 0.5) and optional per-label threshold tuning. Test data → evaluated once per frozen run; thresholds are saved *before* test inference.
+# * Training data → fitting (including positive-class weights). Validation data → hyperparameter search (identical candidates for every baseline and SACR-BN model), checkpoint selection (macro-F1 at threshold 0.5) and optional per-label threshold tuning. Test data → evaluated once per frozen run; hyperparameters and thresholds are saved *before* test inference, and search runs never see the test partition.
 # * Labels are never modified. Problematic records are reported with an explicit treatment, never silently dropped.
 # * Failed or unfinished runs are reported as incomplete; tables are filled only from completed runs.
 #
@@ -386,7 +386,10 @@ display(pd.DataFrame({"version": ENVIRONMENT_INFO["packages"]}).fillna("not inst
 #
 # * `RUN_MODE = "smoke"` runs every code path on small fixed subsets of the *same* persisted split with one short epoch and writes to a separate `SACR_BN_SMOKE_DIAGNOSTICS` folder. `RUN_MODE = "full"` is the research run (all experiments, ablations and seeds).
 # * `EXPERIMENTS_TO_RUN` / `SEEDS_TO_RUN` select a subset without touching training code; completed runs are skipped on re-execution after their configuration fingerprint is verified.
-# * `LOSS_TYPE = "weighted_bce"` is the predeclared main loss for **all** comparable experiments, with `pos_weight = negatives/positives` from the training partition only. Because `sarcasm` and `funny` are majority-positive, their weights are below 1. The supplementary run S1 retrains the primary architecture with unweighted BCE so the effect of weighting is measured, not assumed.
+# * **Validation-only hyperparameter search** (`RUN_HYPERPARAMETER_SEARCH = True`): for every experiment in `SEARCH_EXPERIMENTS` (all six baselines and SACR-BN models, so the comparison stays fair) each candidate of `SEARCH_SPACE` — by default encoder learning rate {2e-5, 3e-5, 5e-5} × loss {weighted BCE, BCE} — is trained once with the search seed and scored on the **validation** partition only. The best candidate (validation macro-F1 at 0.5) is frozen before any final run; search runs never touch the test partition. Ablations A1–A5 and S1 reuse E6's frozen selection, so they differ from E6 only in the studied component.
+# * `LOSS_TYPE` is the loss when no search is run. Weighted BCE uses `pos_weight = negatives/positives` from the training partition only (below 1 for the majority-positive `sarcasm` and `funny`). S1 retrains E6 with the *other* BCE variant, so the effect of weighting is measured, not assumed.
+# * Applied identically to every run: up to `EPOCHS = 10` with early stopping (patience 3) on validation macro-F1, layer-wise learning-rate decay (`LAYERWISE_LR_DECAY = 0.95`: lower encoder layers move less) and an exponential moving average of the weights (`EMA_DECAY = 0.995`) that is used for every evaluation.
+# * Budget of a complete full-mode schedule with the defaults: 6 experiments × 6 candidates = 36 search runs (one seed, validation only) + 12 configurations × 3 seeds = 36 final runs. Completed runs are skipped on re-execution, so the schedule can be spread over several Kaggle sessions.
 # * `CHECKPOINT_POLICY = "reference_primary"` keeps model weights only for E3 and E6 at the reference seed (enough for explainability) to stay inside Kaggle's disk limit; predictions and metrics are always saved.
 
 # %%
@@ -395,7 +398,7 @@ RUN_MODE = "full"                      # "smoke" (pipeline diagnostic, NOT resea
 EXPERIMENTS_TO_RUN = None              # None = all registered experiments; or a subset, e.g. ["E3", "E6"]
 SEEDS_TO_RUN = None                    # None = every seed in SEEDS (full) / SMOKE_SEEDS (smoke); or a subset, e.g. [42]
 RUN_ABLATIONS = True                   # BanglaBERT ablations A0-A6 (A0 = E3 and A6 = E6 are reused, not retrained)
-RUN_SUPPLEMENTARY_LOSS_STUDY = True    # S1: primary architecture with unweighted BCE (class-weighting effect)
+RUN_SUPPLEMENTARY_LOSS_STUDY = True    # S1: E6 retrained with the other BCE variant (class-weighting effect)
 STOP_ON_FAILURE = False                # False: record a failed run in the manifest and continue with the next one
 
 # ============================== DATA ==============================
@@ -437,18 +440,20 @@ MAX_LENGTH = 128
 BATCH_SIZE = 8
 EVAL_BATCH_SIZE = 32
 GRADIENT_ACCUMULATION_STEPS = 2        # effective batch = BATCH_SIZE * GRADIENT_ACCUMULATION_STEPS = 16
-EPOCHS = 5
-ENCODER_LEARNING_RATE = 2e-5
+EPOCHS = 10                            # maximum; early stopping on validation macro-F1 decides the actual number
+ENCODER_LEARNING_RATE = 2e-5           # default; overridden per experiment by the validation-only search
 HEAD_LEARNING_RATE = 1e-4
 WEIGHT_DECAY = 0.01
 WARMUP_RATIO = 0.10
 DROPOUT = 0.1
-EARLY_STOPPING_PATIENCE = 2
+EARLY_STOPPING_PATIENCE = 3
 EARLY_STOPPING_MIN_DELTA = 0.0         # an epoch must beat the best validation macro-F1 by more than this
 MAX_GRAD_NORM = 1.0
 CATEGORY_LOSS_WEIGHT = 0.2             # lambda_category
 SARCASM_PRELIM_LOSS_WEIGHT = 0.5       # supervision of the gate's preliminary sarcasm classifier (training only)
-LOSS_TYPE = "weighted_bce"             # "bce" | "weighted_bce" | "asymmetric"
+LOSS_TYPE = "weighted_bce"             # "bce" | "weighted_bce" | "asymmetric" (default when the search does not set it)
+LAYERWISE_LR_DECAY = 0.95              # encoder layer l of L learns at LR * decay^(L - l); embeddings slowest; 1.0 disables
+EMA_DECAY = 0.995                      # exponential moving average of the weights, used for every evaluation; None disables
 POS_WEIGHT_CAP = 20.0                  # upper bound on negative/positive weights (None = uncapped)
 ASL_GAMMA_NEG, ASL_GAMMA_POS, ASL_CLIP = 4.0, 0.0, 0.05   # asymmetric loss (Ridnik et al., 2021), used only if selected
 TASK_ATTENTION_DIM = None              # None = encoder hidden size
@@ -457,6 +462,12 @@ MIXED_PRECISION = "auto"               # "auto" (BF16 on Ampere+, else FP16) | "
 GRADIENT_CHECKPOINTING = False         # trades compute for memory; does not change the optimisation objective
 DETERMINISTIC = True                   # cuDNN determinism (GPU atomics can still introduce tiny run-to-run noise)
 NUM_WORKERS = 0                        # data are pre-tokenised; worker processes give little benefit here
+
+# ============================== VALIDATION-ONLY HYPERPARAMETER SEARCH ==============================
+RUN_HYPERPARAMETER_SEARCH = True       # select settings per experiment on the validation set; the test set is never used
+SEARCH_EXPERIMENTS = ["E1", "E2", "E3", "E4", "E5", "E6"]   # identical search for every baseline and SACR-BN model
+SEARCH_SPACE = {"encoder_learning_rate": [2e-5, 3e-5, 5e-5], "loss_type": ["weighted_bce", "bce"]}
+SEARCH_SEED = None                     # None = reference seed; each candidate is trained once with this seed
 
 # ============================== EVALUATION ==============================
 DEFAULT_THRESHOLD = 0.5
@@ -493,12 +504,13 @@ SMOKE_MAX_TRAIN_BATCHES = 6
 SMOKE_SEEDS = [42]
 SMOKE_BOOTSTRAP_ITERATIONS = 50
 SMOKE_IG_N_STEPS = 8
+SMOKE_SEARCH_SPACE = {"encoder_learning_rate": [3e-5], "loss_type": ["weighted_bce", "bce"]}
 
 # ============================== SOFTWARE TESTING ONLY ==============================
 ALLOW_TEST_ONLY_MODELS = False         # True only for automated tests with tiny random local encoders; stamps every output
 
 # %%
-PIPELINE_VERSION = "sacr-bn-1.0"
+PIPELINE_VERSION = "sacr-bn-1.1"
 CONFIG_OVERRIDES_APPLIED = {}
 _override_text = os.environ.get("SACR_BN_CONFIG_OVERRIDES")
 if _override_text:  # used by the automated test-suite; prints a prominent banner and is saved with the configuration
@@ -518,6 +530,15 @@ def _check(condition: bool, message: str) -> None:
 
 _check(RUN_MODE in {"smoke", "full"}, f"RUN_MODE must be 'smoke' or 'full', got {RUN_MODE!r}")
 _check(LOSS_TYPE in {"bce", "weighted_bce", "asymmetric"}, f"invalid LOSS_TYPE {LOSS_TYPE!r}")
+HP_KEYS = ("encoder_learning_rate", "head_learning_rate", "layerwise_lr_decay", "ema_decay", "dropout", "weight_decay",
+           "warmup_ratio", "loss_type")
+for _name, _space in [("SEARCH_SPACE", SEARCH_SPACE), ("SMOKE_SEARCH_SPACE", SMOKE_SEARCH_SPACE)]:
+    _check(isinstance(_space, dict) and len(_space) > 0 and set(_space) <= set(HP_KEYS)
+           and all(isinstance(v, list) and len(v) > 0 for v in _space.values()),
+           f"{_name} must map names from {HP_KEYS} to non-empty lists")
+    _check(set(_space.get("loss_type", [])) <= {"bce", "weighted_bce", "asymmetric"}, f"{_name}: invalid loss_type value")
+_check(0 < LAYERWISE_LR_DECAY <= 1, "LAYERWISE_LR_DECAY must lie in (0, 1]")
+_check(EMA_DECAY is None or 0 < EMA_DECAY < 1, "EMA_DECAY must be None or lie in (0, 1)")
 _check(PLACEHOLDER_POLICY in {"exclude", "keep"}, "PLACEHOLDER_POLICY must be 'exclude' or 'keep'")
 _check(CHECKPOINT_POLICY in {"all", "reference_all", "reference_primary", "none"}, "invalid CHECKPOINT_POLICY")
 _check(len(LABEL_COLUMNS) == 5 and LABEL_COLUMNS[0] == "sarcasm", "LABEL_COLUMNS must be the five labels with sarcasm first")
@@ -551,7 +572,12 @@ EFFECTIVE = {
     "bootstrap_iterations": SMOKE_BOOTSTRAP_ITERATIONS if IS_SMOKE else BOOTSTRAP_ITERATIONS,
     "ig_n_steps": SMOKE_IG_N_STEPS if IS_SMOKE else IG_N_STEPS,
     "subset_sizes": {"train": SMOKE_TRAIN_SIZE, "val": SMOKE_VAL_SIZE, "test": SMOKE_TEST_SIZE} if IS_SMOKE else None,
+    "search_space": SMOKE_SEARCH_SPACE if IS_SMOKE else SEARCH_SPACE,
 }
+SEARCH_SEED_EFFECTIVE = SEARCH_SEED if SEARCH_SEED is not None else REF_SEED
+BASE_HYPERPARAMETERS = {"encoder_learning_rate": ENCODER_LEARNING_RATE, "head_learning_rate": HEAD_LEARNING_RATE,
+                        "layerwise_lr_decay": LAYERWISE_LR_DECAY, "ema_decay": EMA_DECAY, "dropout": DROPOUT,
+                        "weight_decay": WEIGHT_DECAY, "warmup_ratio": WARMUP_RATIO, "loss_type": LOSS_TYPE}
 
 if ALLOW_TEST_ONLY_MODELS:
     RESULT_STAMP = "SOFTWARE_TEST_ONLY__TINY_RANDOM_MODELS__NOT_RESEARCH_RESULTS"
@@ -694,7 +720,7 @@ if IS_DIAGNOSTIC:
 # %% [markdown]
 # ### Experiment registry
 #
-# The registry is configuration: it fixes what each experiment ID means before any data are touched. E4–E6 share one architecture definition and differ only in the encoder (plus its tokenizer/normalizer). A0 and A6 are *the same runs* as E3 and E6 (identical configuration fingerprints), so they are reused rather than retrained. Every run of every experiment uses the same split, the same training budget and the same checkpoint-selection rule.
+# The registry is configuration: it fixes what each experiment ID means before any data are touched. E4–E6 share one architecture definition and differ only in the encoder (plus its tokenizer/normalizer). A0 and A6 are *the same runs* as E3 and E6 (identical configuration fingerprints), so they are reused rather than retrained. `hp_source` names the experiment whose validation-selected hyperparameters a run uses: E1–E6 are searched individually; A1–A5 and S1 inherit E6's selection (S1 with the other BCE variant, `loss_type="alternative"`). Every run of every experiment uses the same split, the same maximum budget and the same checkpoint-selection rule.
 
 # %%
 @dataclass(frozen=True)
@@ -707,9 +733,10 @@ class ExperimentSpec:
     use_sarcasm_gate: bool
     use_label_relation_attention: bool
     use_auxiliary_category: bool
-    loss_type: str
+    loss_type: str                # "selected": loss from the run's hyperparameters; "alternative": the other BCE variant
     description: str
     alias_of: Optional[str] = None
+    hp_source: Optional[str] = None   # experiment whose frozen hyperparameters are reused (None = its own)
 
     def flags(self) -> Dict[str, bool]:
         return {"use_task_attention": self.use_task_attention, "use_sarcasm_gate": self.use_sarcasm_gate,
@@ -717,44 +744,56 @@ class ExperimentSpec:
                 "use_auxiliary_category": self.use_auxiliary_category}
 
 
-_SUPPLEMENTARY_LOSS = "bce" if LOSS_TYPE != "bce" else "weighted_bce"
 _FULL = dict(use_task_attention=True, use_sarcasm_gate=True, use_label_relation_attention=True, use_auxiliary_category=True)
 _NONE = dict(use_task_attention=False, use_sarcasm_gate=False, use_label_relation_attention=False, use_auxiliary_category=False)
+_SEL = dict(loss_type="selected")
 EXPERIMENT_REGISTRY: Dict[str, ExperimentSpec] = collections.OrderedDict()
 for _spec in [
-    ExperimentSpec("E1", "baseline", "mbert", "standard", **_NONE, loss_type=LOSS_TYPE, description="mBERT + standard masked-pooling multi-label head"),
-    ExperimentSpec("E2", "baseline", "distilbert", "standard", **_NONE, loss_type=LOSS_TYPE, description="Multilingual DistilBERT + standard multi-label head"),
-    ExperimentSpec("E3", "baseline", "banglabert", "standard", **_NONE, loss_type=LOSS_TYPE, description="BanglaBERT + standard multi-label head"),
-    ExperimentSpec("E4", "sacr", "mbert", "sacr", **_FULL, loss_type=LOSS_TYPE, description="mBERT + full SACR-BN"),
-    ExperimentSpec("E5", "sacr", "distilbert", "sacr", **_FULL, loss_type=LOSS_TYPE, description="Multilingual DistilBERT + full SACR-BN"),
-    ExperimentSpec("E6", "sacr", "banglabert", "sacr", **_FULL, loss_type=LOSS_TYPE, description="BanglaBERT + full SACR-BN (primary proposed model)"),
-    ExperimentSpec("A0", "ablation", "banglabert", "standard", **_NONE, loss_type=LOSS_TYPE, description="Standard multi-label head (= E3)", alias_of="E3"),
+    ExperimentSpec("E1", "baseline", "mbert", "standard", **_NONE, **_SEL, description="mBERT + standard masked-pooling multi-label head"),
+    ExperimentSpec("E2", "baseline", "distilbert", "standard", **_NONE, **_SEL, description="Multilingual DistilBERT + standard multi-label head"),
+    ExperimentSpec("E3", "baseline", "banglabert", "standard", **_NONE, **_SEL, description="BanglaBERT + standard multi-label head"),
+    ExperimentSpec("E4", "sacr", "mbert", "sacr", **_FULL, **_SEL, description="mBERT + full SACR-BN"),
+    ExperimentSpec("E5", "sacr", "distilbert", "sacr", **_FULL, **_SEL, description="Multilingual DistilBERT + full SACR-BN"),
+    ExperimentSpec("E6", "sacr", "banglabert", "sacr", **_FULL, **_SEL, description="BanglaBERT + full SACR-BN (primary proposed model)"),
+    ExperimentSpec("A0", "ablation", "banglabert", "standard", **_NONE, **_SEL, description="Standard multi-label head (= E3)", alias_of="E3"),
     ExperimentSpec("A1", "ablation", "banglabert", "sacr", use_task_attention=False, use_sarcasm_gate=False, use_label_relation_attention=False,
-                   use_auxiliary_category=True, loss_type=LOSS_TYPE, description="Shared pooled representation, five task heads + auxiliary category"),
+                   use_auxiliary_category=True, **_SEL, description="Shared pooled representation, five task heads + auxiliary category", hp_source="E6"),
     ExperimentSpec("A2", "ablation", "banglabert", "sacr", use_task_attention=True, use_sarcasm_gate=False, use_label_relation_attention=False,
-                   use_auxiliary_category=True, loss_type=LOSS_TYPE, description="Task-specific attention + auxiliary category"),
+                   use_auxiliary_category=True, **_SEL, description="Task-specific attention + auxiliary category", hp_source="E6"),
     ExperimentSpec("A3", "ablation", "banglabert", "sacr", use_task_attention=True, use_sarcasm_gate=True, use_label_relation_attention=False,
-                   use_auxiliary_category=True, loss_type=LOSS_TYPE, description="Task attention + sarcasm gate + auxiliary (no label relations)"),
+                   use_auxiliary_category=True, **_SEL, description="Task attention + sarcasm gate + auxiliary (no label relations)", hp_source="E6"),
     ExperimentSpec("A4", "ablation", "banglabert", "sacr", use_task_attention=True, use_sarcasm_gate=False, use_label_relation_attention=True,
-                   use_auxiliary_category=True, loss_type=LOSS_TYPE, description="Task attention + label-relation attention + auxiliary (no gate)"),
+                   use_auxiliary_category=True, **_SEL, description="Task attention + label-relation attention + auxiliary (no gate)", hp_source="E6"),
     ExperimentSpec("A5", "ablation", "banglabert", "sacr", use_task_attention=True, use_sarcasm_gate=True, use_label_relation_attention=True,
-                   use_auxiliary_category=False, loss_type=LOSS_TYPE, description="Complete SACR-BN without the auxiliary category loss"),
-    ExperimentSpec("A6", "ablation", "banglabert", "sacr", **_FULL, loss_type=LOSS_TYPE, description="Complete SACR-BN with auxiliary category loss (= E6)", alias_of="E6"),
-    ExperimentSpec("S1", "supplementary", "banglabert", "sacr", **_FULL, loss_type=_SUPPLEMENTARY_LOSS,
-                   description=f"Complete SACR-BN trained with {_SUPPLEMENTARY_LOSS} instead of {LOSS_TYPE} (loss-weighting study)"),
+                   use_auxiliary_category=False, **_SEL, description="Complete SACR-BN without the auxiliary category loss", hp_source="E6"),
+    ExperimentSpec("A6", "ablation", "banglabert", "sacr", **_FULL, **_SEL, description="Complete SACR-BN with auxiliary category loss (= E6)", alias_of="E6"),
+    ExperimentSpec("S1", "supplementary", "banglabert", "sacr", **_FULL, loss_type="alternative", hp_source="E6",
+                   description="Complete SACR-BN with E6's settings but the other BCE variant (loss-weighting study)"),
 ]:
     EXPERIMENT_REGISTRY[_spec.exp_id] = _spec
 
 for _spec in EXPERIMENT_REGISTRY.values():
     _check(_spec.backbone in MODEL_CHECKPOINTS, f"{_spec.exp_id}: unknown backbone {_spec.backbone}")
+    _check(_spec.loss_type in {"selected", "alternative"}, f"{_spec.exp_id}: loss_type must be 'selected' or 'alternative'")
     if _spec.alias_of:
         _target = EXPERIMENT_REGISTRY[_spec.alias_of]
-        _check((_target.backbone, _target.architecture, _target.flags(), _target.loss_type) ==
-               (_spec.backbone, _spec.architecture, _spec.flags(), _spec.loss_type), f"{_spec.exp_id} must match {_spec.alias_of}")
+        _check((_target.backbone, _target.architecture, _target.flags(), _target.loss_type, _target.hp_source) ==
+               (_spec.backbone, _spec.architecture, _spec.flags(), _spec.loss_type, _spec.hp_source), f"{_spec.exp_id} must match {_spec.alias_of}")
+    if _spec.hp_source:
+        _check(_spec.hp_source in EXPERIMENT_REGISTRY and EXPERIMENT_REGISTRY[_spec.hp_source].hp_source is None,
+               f"{_spec.exp_id}: hp_source must name an experiment that selects its own hyperparameters")
+_SELF_SOURCED = [e for e, s in EXPERIMENT_REGISTRY.items() if not s.alias_of and not s.hp_source]
+_check(set(SEARCH_EXPERIMENTS) <= set(_SELF_SOURCED), f"SEARCH_EXPERIMENTS must be among {_SELF_SOURCED}")
 
 
 def canonical_id(exp_id: str) -> str:
     return EXPERIMENT_REGISTRY[exp_id].alias_of or exp_id
+
+
+def hyperparameter_root(exp_id: str) -> str:
+    """Experiment whose (searched or default) hyperparameters this experiment uses."""
+    spec = EXPERIMENT_REGISTRY[canonical_id(exp_id)]
+    return spec.hp_source or spec.exp_id
 
 
 if EXPERIMENTS_TO_RUN is None:
@@ -765,14 +804,20 @@ else:
     _check(not _unknown, f"unknown experiment IDs {_unknown}; valid IDs: {list(EXPERIMENT_REGISTRY)}")
     SELECTED_EXPERIMENTS = list(dict.fromkeys(EXPERIMENTS_TO_RUN))
 SELECTED_CANONICAL = list(dict.fromkeys(canonical_id(e) for e in SELECTED_EXPERIMENTS))
-BACKBONES_IN_USE = sorted({EXPERIMENT_REGISTRY[e].backbone for e in SELECTED_CANONICAL})
+SEARCH_ROOTS_NEEDED = ([r for r in dict.fromkeys(hyperparameter_root(e) for e in SELECTED_CANONICAL) if r in SEARCH_EXPERIMENTS]
+                       if RUN_HYPERPARAMETER_SEARCH else [])
+BACKBONES_IN_USE = sorted({EXPERIMENT_REGISTRY[e].backbone for e in SELECTED_CANONICAL + SEARCH_ROOTS_NEEDED})
 if "banglabert" in BACKBONES_IN_USE and not NORMALIZER_AVAILABLE:
     raise RuntimeError("BanglaBERT experiments are selected but the official csebuetnlp normalizer is unavailable "
                        f"({NORMALIZER_STATUS}). Enable Internet and re-run Section 2, or set NORMALIZER_WHEEL. "
                        "BanglaBERT is never run without its required normalization.")
-EXPERIMENT_TABLE = pd.DataFrame([{**asdict(s), "checkpoint": MODEL_CHECKPOINTS[s.backbone],
+EXPERIMENT_TABLE = pd.DataFrame([{**asdict(s), "checkpoint": MODEL_CHECKPOINTS[s.backbone], "hyperparameters_from": hyperparameter_root(s.exp_id),
                                   "selected_this_session": s.exp_id in SELECTED_EXPERIMENTS} for s in EXPERIMENT_REGISTRY.values()])
 write_csv(EXPERIMENT_TABLE, DIRS["configs"] / "experiment_registry.csv", stamp=False)
-print("Runs to execute this session (canonical IDs):", SELECTED_CANONICAL, "x seeds", ACTIVE_SEEDS)
+_n_candidates = int(np.prod([len(v) for v in EFFECTIVE["search_space"].values()])) if RUN_HYPERPARAMETER_SEARCH else 0
+print(f"Planned this session (completed runs are skipped): {len(SEARCH_ROOTS_NEEDED)} searched experiment(s) x {_n_candidates} "
+      f"candidate(s) = {len(SEARCH_ROOTS_NEEDED) * _n_candidates} validation-only search runs (seed {SEARCH_SEED_EFFECTIVE}); "
+      f"{len(SELECTED_CANONICAL)} configuration(s) x {len(ACTIVE_SEEDS)} seed(s) = {len(SELECTED_CANONICAL) * len(ACTIVE_SEEDS)} final runs.")
 display(EXPERIMENT_TABLE[["exp_id", "group", "backbone", "architecture", "use_task_attention", "use_sarcasm_gate",
-                          "use_label_relation_attention", "use_auxiliary_category", "loss_type", "alias_of", "selected_this_session"]])
+                          "use_label_relation_attention", "use_auxiliary_category", "loss_type", "hyperparameters_from", "alias_of",
+                          "selected_this_session"]])

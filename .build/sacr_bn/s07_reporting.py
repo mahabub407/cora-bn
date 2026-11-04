@@ -128,6 +128,17 @@ _gpu_note = f"Measured on {GPU_INFO.get('gpu_name', 'CPU')} with batch {BATCH_SI
 export_paper_table("table_VI_computational_cost", TABLE_VI, "Computational comparison (means over completed seeds).",
                    note=_gpu_note + " Inference time includes batching and host-device transfer; compare only runs from the same hardware.")
 
+# Table VII - validation-only hyperparameter search (supplementary)
+if len(SEARCH_TABLE):
+    _pivot = SEARCH_TABLE.pivot_table(index="experiment", columns="tag", values="val_macro_f1@0.5", aggfunc="first")
+    TABLE_VII = pd.DataFrame([{"ID": e, "Model": experiment_label(e),
+                               **{tag: (f"{v * 100:.2f}" if np.isfinite(v) else "n/a") for tag, v in _pivot.loc[e].items()},
+                               "Selected": SEARCH_TABLE[(SEARCH_TABLE["experiment"] == e) & SEARCH_TABLE["selected"]]["tag"].iloc[0]}
+                              for e in _pivot.index])
+    export_paper_table("table_VII_hyperparameter_search", TABLE_VII,
+                       f"Validation macro-F1 (%) of the hyperparameter candidates (seed {SEARCH_SEED_EFFECTIVE}); the test partition was not used.",
+                       note="A1-A5 and S1 reuse E6's selection; S1 uses the other BCE variant.", double_column=True)
+
 # %% [markdown]
 # ## 29. Saving checkpoints, logs and research outputs
 #
@@ -150,6 +161,7 @@ for exp_id, spec in EXPERIMENT_REGISTRY.items():
         row = {"experiment": exp_id, "alias_of": spec.alias_of or "", "group": spec.group, "backbone": spec.backbone,
                "checkpoint": MODEL_CHECKPOINTS[spec.backbone], "architecture": spec.architecture, **spec.flags(), "loss_type": spec.loss_type,
                "seed": seed, "status": status_row["status"], "run": status_row["canonical_run"], "split_hash": SPLIT_HASH,
+               "hyperparameters": status_row["hyperparameters"], "hyperparameters_from": hyperparameter_root(exp_id),
                "result_type": RESULT_STAMP}
         if usable(exp_id, seed):
             m, man = METRICS[(canonical_id(exp_id), seed)], MANIFESTS[(canonical_id(exp_id), seed)]
@@ -184,7 +196,11 @@ _readme = [f"# SACR-BN results ({'DIAGNOSTIC - NOT RESEARCH RESULTS' if IS_DIAGN
            "Checkpoints were selected on validation macro-F1; thresholds were tuned on validation only; the test partition was evaluated once per run.", "",
            "## Table 1 - standard baselines", markdown_table(TABLE1), "", "## Table 2 - baseline vs SACR-BN", markdown_table(TABLE2), "",
            "## Table 3 - SACR-BN models", markdown_table(TABLE3), "", "## Ablations", markdown_table(ABLATION_TABLE), "",
-           "## Per-label F1", markdown_table(TABLE4_F1_PIVOT.reset_index()), "", "## Paired cluster bootstrap (exploratory)",
+           "## Per-label F1", markdown_table(TABLE4_F1_PIVOT.reset_index()), "",
+           "## Validation-only hyperparameter search (validation macro-F1; test never used)",
+           markdown_table(SEARCH_TABLE[["experiment", "tag", "val_macro_f1@0.5", "val_micro_f1@0.5", "best_epoch", "selected"]].round(4)
+                          if len(SEARCH_TABLE) else pd.DataFrame()), "",
+           "## Paired cluster bootstrap (exploratory)",
            markdown_table(BOOTSTRAP_RESULTS.drop(columns=[c for c in ("per_seed_differences", "seeds") if c in BOOTSTRAP_RESULTS], errors="ignore").round(4)), "",
            "## Incomplete or failed entries", markdown_table(RUN_STATUS[~RUN_STATUS["usable"]][["experiment", "seed", "status", "detail"]]), "",
            "## Folder guide", "`data_audit/` audit and EDA tables · `splits/` persisted split · `configs/` configuration, thresholds, pos-weights · "
@@ -243,6 +259,22 @@ for key in MANIFESTS:
     _frozen.append(thresholds["frozen_at_utc"] <= MANIFESTS[key]["test_evaluated_at_utc"] and MANIFESTS[key]["thresholds_frozen_before_test"])
 check("Thresholds tuned on validation and frozen before test evaluation", all(_frozen), f"{sum(_frozen)}/{len(_frozen)} runs")
 check("Checkpoints selected on validation macro-F1 (never test)", all(METRICS[k]["selection"].startswith("validation") for k in METRICS))
+_selections = load_selections()
+_search_ok, _search_detail = True, []
+for _exp, _entry in _selections.items():
+    for _cand in _entry["candidates"]:
+        _metrics_path = run_paths(_cand["run"])["metrics"]
+        _search_metrics = read_json(_metrics_path) if _metrics_path.is_file() else {}
+        if _search_metrics.get("test_evaluated") is not False or "test" in _search_metrics:
+            _search_ok = False
+            _search_detail.append(f"{_cand['run']} has test outputs")
+    for _key, _manifest in MANIFESTS.items():
+        if hyperparameter_root(_key[0]) == _exp and _manifest["started_at_utc"] < _entry["frozen_at_utc"]:
+            _search_ok = False
+            _search_detail.append(f"{_manifest['run']} started before {_exp}'s selection was frozen")
+check("Hyperparameters chosen on validation only (search runs never evaluated test; frozen before final runs)",
+      _search_ok if _selections or not RUN_HYPERPARAMETER_SEARCH else None,
+      "; ".join(_search_detail[:5]) or f"{len(_selections)} frozen selection(s)")
 _test_sets = {tuple(sorted(load_predictions(*k)["row_uid"])) for k in MANIFESTS}
 check("Identical test records for every run", len(_test_sets) <= 1, f"{len(_test_sets)} distinct test sets")
 _main_missing = [f"{e}/seed{s}" for e in MAIN_EXPERIMENTS for s in ALL_MODE_SEEDS if not usable(e, s)]

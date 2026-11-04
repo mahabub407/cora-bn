@@ -150,21 +150,56 @@ def main() -> None:
     check("total_loss", torch.allclose(loss["total"], manual_main + ns["CATEGORY_LOSS_WEIGHT"] * manual_cat + ns["SARCASM_PRELIM_LOSS_WEIGHT"] * manual_pre, atol=1e-6))
     base = ns["MultiTaskLoss"](registry["E3"], pos_weight)({"logits": logits, "category_logits": None, "sarcasm_prelim_logits": None}, y, cats)
     check("baseline_has_no_aux_losses", float(base["category"]) == 0 and float(base["sarcasm_prelim"]) == 0 and torch.allclose(base["total"], manual_main))
-    s1 = ns["MultiTaskLoss"](registry["S1"], pos_weight)(outputs, y, cats)
-    check("s1_unweighted", torch.allclose(s1["main"], F.binary_cross_entropy_with_logits(logits, y), atol=1e-6))
+    s1 = ns["MultiTaskLoss"](registry["S1"], pos_weight, "bce")(outputs, y, cats)
+    check("unweighted_bce_loss", torch.allclose(s1["main"], F.binary_cross_entropy_with_logits(logits, y), atol=1e-6))
     asl = ns["asymmetric_loss_with_logits"](logits, y, 4.0, 0.0, 0.05)
     check("asl_finite_nonnegative", bool(torch.isfinite(asl).all() and (asl >= 0).all()))
     train = ns["SPLIT_FRAMES"]["train"][labels].to_numpy()
     expected = np.minimum((len(train) - train.sum(0)) / train.sum(0), ns["POS_WEIGHT_CAP"])
     check("pos_weight_from_training_only", np.allclose(ns["POS_WEIGHT"].numpy(), expected))
 
-    # ---------------- optimisation ----------------
-    optimizer = ns["build_optimizer"](model)
-    lrs = {g["name"]: (g["lr"], g["weight_decay"]) for g in optimizer.param_groups}
-    check("encoder_lr", lrs["encoder_decay"][0] == ns["ENCODER_LEARNING_RATE"] and lrs["encoder_no_decay"][1] == 0.0)
-    check("head_lr", lrs["head_decay"][0] == ns["HEAD_LEARNING_RATE"] and lrs["head_no_decay"][1] == 0.0)
-    n_params = sum(p.numel() for g in optimizer.param_groups for p in g["params"])
-    check("all_params_in_optimizer", n_params == sum(p.numel() for p in model.parameters()))
+    # ---------------- optimisation: layer-wise LR decay, weight EMA ----------------
+    hp = dict(ns["BASE_HYPERPARAMETERS"])
+    optimizer = ns["build_optimizer"](model, hp)
+    groups = {g["name"]: g for g in optimizer.param_groups}
+    n_layers = model.encoder.config.num_hidden_layers
+    check("llrd_top_layer_full_lr", abs(max(g["lr"] for n, g in groups.items() if n.startswith("encoder")) - hp["encoder_learning_rate"]) < 1e-15)
+    check("llrd_embeddings_decayed", abs(groups["encoder_d00_decay"]["lr"] - hp["encoder_learning_rate"] * hp["layerwise_lr_decay"] ** n_layers) < 1e-15)
+    check("no_decay_groups", all(g["weight_decay"] == 0.0 for n, g in groups.items() if n.endswith("no_decay"))
+          and all(g["weight_decay"] == hp["weight_decay"] for n, g in groups.items() if n.endswith("_decay") and not n.endswith("no_decay")))
+    check("head_lr", all(g["lr"] == hp["head_learning_rate"] for n, g in groups.items() if n.startswith("head")))
+    ids_in_groups = [id(p) for g in optimizer.param_groups for p in g["params"]]
+    check("all_params_in_optimizer_once", len(ids_in_groups) == len(set(ids_in_groups)) == len(list(model.parameters())))
+    depth = ns["encoder_depth"]
+    check("encoder_depth_parsing", depth("encoder.encoder.layer.3.attention.self.query.weight", 12) == 4
+          and depth("encoder.transformer.layer.5.ffn.lin1.weight", 6) == 6 and depth("encoder.embeddings.word_embeddings.weight", 12) == 0
+          and depth("encoder.embeddings_project.weight", 12) == 0 and depth("encoder.pooler.dense.weight", 12) == 13)
+    ema_model = ns["build_model"](registry["A2"], tiny("bert"))
+    ema = ns["WeightEMA"](ema_model, 0.9)
+    before = {n: p.detach().clone() for n, p in ema_model.named_parameters()}
+    with torch.no_grad():
+        for parameter in ema_model.parameters():
+            parameter.add_(1.0)
+    ema.update(ema_model)
+    warm = min(0.9, 2.0 / 11.0)
+    ema.swap_in(ema_model)
+    check("ema_average", all(torch.allclose(p, before[n] + (1.0 - warm), atol=1e-6) for n, p in ema_model.named_parameters()))
+    ema.swap_out(ema_model)
+    check("ema_restores_live_weights", all(torch.allclose(p, before[n] + 1.0) for n, p in ema_model.named_parameters()))
+
+    # ---------------- validation-only hyperparameter search plumbing ----------------
+    candidates = ns["search_candidates"]()
+    check("search_candidates", len(candidates) == int(np.prod([len(v) for v in ns["EFFECTIVE"]["search_space"].values()]))
+          and len({ns["hp_tag"](c) for c in candidates}) == len(candidates))
+    root = ns["hyperparameter_root"]
+    check("hyperparameter_roots", root("A3") == "E6" and root("S1") == "E6" and root("A0") == "E3" and root("A6") == "E6" and root("E2") == "E2")
+    check("no_selection_before_search", ns["resolve_hyperparameters"]("E6", allow_search=False) is None)
+    ns["RUN_HYPERPARAMETER_SEARCH"] = False
+    hp_e6, hp_a3, hp_s1 = (ns["resolve_hyperparameters"](e) for e in ("E6", "A3", "S1"))
+    ns["RUN_HYPERPARAMETER_SEARCH"] = True
+    check("ablations_inherit_e6", hp_a3 == hp_e6)
+    check("s1_uses_the_other_bce", hp_s1["loss_type"] == ns["alternative_loss"](hp_e6["loss_type"]) != hp_e6["loss_type"]
+          and {k: v for k, v in hp_s1.items() if k != "loss_type"} == {k: v for k, v in hp_e6.items() if k != "loss_type"})
     scheduler, warmup = ns["build_linear_warmup_scheduler"](torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=1.0), 100, 0.1)
     factors = [scheduler.lr_lambdas[0](s) for s in (0, 5, 10, 55, 100)]
     check("linear_warmup_decay", warmup == 10 and np.allclose(factors, [0.0, 0.5, 1.0, 0.5, 0.0]), factors)
@@ -181,13 +216,15 @@ def main() -> None:
     check("metric_self_test", isinstance(ns["METRIC_SELF_TEST"], dict))
 
     # ---------------- fingerprint ----------------
-    fp1 = ns["run_fingerprint"](registry["E6"], 42)[0]
+    fp1 = ns["run_fingerprint"](registry["E6"], 42, hp)[0]
     old = ns["BATCH_SIZE"]
     ns["BATCH_SIZE"] = old * 2
-    fp2 = ns["run_fingerprint"](registry["E6"], 42)[0]
+    fp2 = ns["run_fingerprint"](registry["E6"], 42, hp)[0]
     ns["BATCH_SIZE"] = old
-    check("fingerprint_tracks_hyperparameters", fp1 != fp2 and ns["run_fingerprint"](registry["E6"], 42)[0] == fp1)
-    check("fingerprint_tracks_seed", fp1 != ns["run_fingerprint"](registry["E6"], 52)[0])
+    check("fingerprint_tracks_hyperparameters", fp1 != fp2 and ns["run_fingerprint"](registry["E6"], 42, hp)[0] == fp1)
+    check("fingerprint_tracks_searched_values", fp1 != ns["run_fingerprint"](registry["E6"], 42, {**hp, "encoder_learning_rate": 5e-5})[0])
+    check("fingerprint_tracks_stage", fp1 != ns["run_fingerprint"](registry["E6"], 42, hp, "search")[0])
+    check("fingerprint_tracks_seed", fp1 != ns["run_fingerprint"](registry["E6"], 52, hp)[0])
     check("alias_same_run", ns["canonical_id"]("A6") == "E6" and ns["canonical_id"]("A0") == "E3")
 
     # ---------------- integrated gradients ----------------

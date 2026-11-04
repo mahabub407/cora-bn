@@ -307,12 +307,13 @@ class SACRBNModel(nn.Module):
         return outputs
 
 
-def build_model(spec: ExperimentSpec, encoder: nn.Module) -> nn.Module:
+def build_model(spec: ExperimentSpec, encoder: nn.Module, dropout: Optional[float] = None) -> nn.Module:
+    dropout = DROPOUT if dropout is None else dropout
     if spec.architecture == "standard":
-        return StandardMultiLabelClassifier(encoder, num_labels=len(LABEL_COLUMNS), dropout=DROPOUT)
+        return StandardMultiLabelClassifier(encoder, num_labels=len(LABEL_COLUMNS), dropout=dropout)
     if spec.architecture == "sacr":
         return SACRBNModel(encoder, num_labels=len(LABEL_COLUMNS), num_categories=len(CATEGORY_NAMES),
-                           sarcasm_index=LABEL_COLUMNS.index("sarcasm"), dropout=DROPOUT, task_attention_dim=TASK_ATTENTION_DIM,
+                           sarcasm_index=LABEL_COLUMNS.index("sarcasm"), dropout=dropout, task_attention_dim=TASK_ATTENTION_DIM,
                            relation_heads=RELATION_ATTENTION_HEADS, **spec.flags())
     raise ValueError(f"unknown architecture {spec.architecture!r}")
 
@@ -392,6 +393,12 @@ def architecture_self_test() -> pd.DataFrame:
                 if module is not None:
                     grads = [p.grad for p in module.parameters()]
                     assert all(g is not None and torch.isfinite(g).all() for g in grads), f"{exp_id}/{model_type}: no gradient in {name}"
+            optimizer = build_optimizer(model, BASE_HYPERPARAMETERS)
+            optimizer.step()
+            ema = WeightEMA(model, 0.9)
+            ema.update(model)
+            ema.swap_in(model)
+            ema.swap_out(model)
             rows.append({"encoder": model_type, "experiment": exp_id, **flags, "total_loss": float(losses["total"].detach()), "status": "passed"})
     return pd.DataFrame(rows)
 
@@ -460,7 +467,9 @@ draw_architecture_diagram()
 #
 # **Auxiliary losses** — category cross-entropy (`ignore_index=-100` for missing categories) weighted by $\lambda_{\text{cat}}$ when the auxiliary head exists; preliminary-sarcasm loss weighted by $\lambda_p$ when the gate exists (same binary loss family and sarcasm weight as the main sarcasm term).
 #
-# **Optimisation** — AdamW with four parameter groups (encoder vs. new modules × decay vs. no decay for biases/LayerNorm), linear warm-up over `WARMUP_RATIO` of the planned optimizer steps followed by linear decay, gradient accumulation, gradient-norm clipping and CUDA autocast (FP16 with dynamic loss scaling, or BF16 on Ampere+).
+# **Optimisation** — AdamW with separate learning rates for the pretrained encoder and the new modules, **layer-wise learning-rate decay** (encoder block $l$ of $L$ uses $\eta\,\gamma^{L-l}$, embeddings $\eta\,\gamma^{L}$, with $\gamma$ = `LAYERWISE_LR_DECAY`, so general lower-layer features change least), no weight decay for biases/LayerNorm, linear warm-up over `WARMUP_RATIO` of the planned optimizer steps followed by linear decay, gradient accumulation, gradient-norm clipping and CUDA autocast (FP16 with dynamic loss scaling, or BF16 on Ampere+).
+#
+# **Weight averaging** — an exponential moving average $\bar\theta\leftarrow d\,\bar\theta+(1-d)\,\theta$ of all trainable weights is updated after every optimizer step ($d$ = `EMA_DECAY`, warmed up as $\min(d,\frac{1+t}{10+t})$). Every validation and test evaluation, checkpoint and explanation uses the averaged weights, which are typically more stable than the last iterate on a few thousand examples. Both techniques apply identically to every experiment.
 
 # %%
 def compute_pos_weight(train_labels: np.ndarray, cap: Optional[float]) -> pd.DataFrame:
@@ -490,9 +499,11 @@ def asymmetric_loss_with_logits(logits: torch.Tensor, targets: torch.Tensor, gam
 class MultiTaskLoss(nn.Module):
     """L_total = mean_k L_k + lambda_cat * CE (if auxiliary head) + lambda_p * L_prelim (if sarcasm gate)."""
 
-    def __init__(self, spec: ExperimentSpec, pos_weight: torch.Tensor):
+    def __init__(self, spec: ExperimentSpec, pos_weight: torch.Tensor, loss_type: Optional[str] = None):
         super().__init__()
-        self.loss_type = spec.loss_type
+        self.loss_type = loss_type or LOSS_TYPE
+        if self.loss_type not in {"bce", "weighted_bce", "asymmetric"}:
+            raise ValueError(f"unknown loss type {self.loss_type!r}")
         self.use_category = spec.architecture == "sacr" and spec.use_auxiliary_category
         self.use_prelim = spec.architecture == "sacr" and spec.use_sarcasm_gate
         self.sarcasm_index = LABEL_COLUMNS.index("sarcasm")
@@ -533,21 +544,69 @@ class MultiTaskLoss(nn.Module):
         return {"total": total, "main": main, "per_label": per_label, "category": category, "sarcasm_prelim": prelim}
 
 
-def build_optimizer(model: nn.Module) -> torch.optim.Optimizer:
-    groups = {key: [] for key in ["encoder_decay", "encoder_no_decay", "head_decay", "head_no_decay"]}
+def encoder_depth(name: str, num_layers: int) -> int:
+    """0 = embeddings, 1..L = transformer blocks (ELECTRA/BERT `.layer.i.`, DistilBERT `transformer.layer.i.`), L+1 = above."""
+    match = re.search(r"\.layer\.(\d+)\.", name)
+    if match:
+        return int(match.group(1)) + 1
+    return 0 if "embeddings" in name else num_layers + 1
+
+
+def build_optimizer(model: nn.Module, hp: Optional[Dict[str, Any]] = None) -> torch.optim.Optimizer:
+    """AdamW with encoder/new-module learning rates, layer-wise LR decay and no weight decay for biases/LayerNorm."""
+    hp = BASE_HYPERPARAMETERS if hp is None else hp
+    num_layers = int(model.encoder.config.num_hidden_layers)
+    groups: Dict[Tuple[str, bool], Dict[str, Any]] = {}
     for name, parameter in model.named_parameters():
         if not parameter.requires_grad:
             continue
-        side = "encoder" if name.startswith("encoder.") else "head"
         no_decay = parameter.ndim < 2 or "LayerNorm" in name or "layer_norm" in name
-        groups[f"{side}_{'no_decay' if no_decay else 'decay'}"].append(parameter)
-    param_groups = [
-        {"params": groups["encoder_decay"], "lr": ENCODER_LEARNING_RATE, "weight_decay": WEIGHT_DECAY, "name": "encoder_decay"},
-        {"params": groups["encoder_no_decay"], "lr": ENCODER_LEARNING_RATE, "weight_decay": 0.0, "name": "encoder_no_decay"},
-        {"params": groups["head_decay"], "lr": HEAD_LEARNING_RATE, "weight_decay": WEIGHT_DECAY, "name": "head_decay"},
-        {"params": groups["head_no_decay"], "lr": HEAD_LEARNING_RATE, "weight_decay": 0.0, "name": "head_no_decay"},
-    ]
-    return torch.optim.AdamW([g for g in param_groups if g["params"]], betas=(0.9, 0.999), eps=1e-8)
+        if name.startswith("encoder."):
+            depth = encoder_depth(name, num_layers)
+            prefix = f"encoder_d{depth:02d}"
+            lr = hp["encoder_learning_rate"] * hp["layerwise_lr_decay"] ** max(0, num_layers - depth)
+        else:
+            prefix, lr = "head", hp["head_learning_rate"]
+        group = groups.setdefault((prefix, no_decay), {"params": [], "lr": lr, "weight_decay": 0.0 if no_decay else hp["weight_decay"],
+                                                       "name": f"{prefix}_{'no_decay' if no_decay else 'decay'}"})
+        group["params"].append(parameter)
+    return torch.optim.AdamW(list(groups.values()), betas=(0.9, 0.999), eps=1e-8)
+
+
+class WeightEMA:
+    """Exponential moving average of trainable weights (FP32 shadow), swapped in for every evaluation."""
+
+    def __init__(self, model: nn.Module, decay: float):
+        self.decay = float(decay)
+        self.updates = 0
+        self.shadow = {n: p.detach().float().clone() for n, p in model.named_parameters() if p.requires_grad}
+        self.backup: Optional[Dict[str, torch.Tensor]] = None
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        self.updates += 1
+        decay = min(self.decay, (1.0 + self.updates) / (10.0 + self.updates))   # bias warm-up for the first steps
+        for name, parameter in model.named_parameters():
+            if name in self.shadow:
+                self.shadow[name].mul_(decay).add_(parameter.detach().float(), alpha=1.0 - decay)
+
+    @torch.no_grad()
+    def swap_in(self, model: nn.Module) -> None:
+        if self.backup is not None:
+            raise RuntimeError("EMA weights are already swapped in")
+        self.backup = {n: p.detach().clone() for n, p in model.named_parameters() if n in self.shadow}
+        for name, parameter in model.named_parameters():
+            if name in self.shadow:
+                parameter.copy_(self.shadow[name].to(parameter.dtype))
+
+    @torch.no_grad()
+    def swap_out(self, model: nn.Module) -> None:
+        if self.backup is None:
+            raise RuntimeError("EMA weights are not swapped in")
+        for name, parameter in model.named_parameters():
+            if name in self.backup:
+                parameter.copy_(self.backup[name])
+        self.backup = None
 
 
 def build_linear_warmup_scheduler(optimizer: torch.optim.Optimizer, total_steps: int, warmup_ratio: float):

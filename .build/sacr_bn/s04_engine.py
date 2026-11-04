@@ -3,24 +3,63 @@
 #
 # One engine trains every experiment, so budgets and selection rules are identical by construction:
 #
-# * **Order of operations per run:** seed → load pretrained encoder → train with AdamW, warm-up/decay schedule, gradient accumulation (the final partial window is averaged over its actual number of micro-batches), gradient clipping and mixed precision → evaluate validation loss and **validation macro-F1 at threshold 0.5** after each epoch → keep the best epoch (strict improvement; ties keep the earlier epoch) → early stopping after `EARLY_STOPPING_PATIENCE` epochs without improvement → reload the best weights → predict validation → tune thresholds on validation and **save them** → only then predict the test partition once.
+# * **Order of operations per run:** seed → load pretrained encoder → train with AdamW (layer-wise learning-rate decay), warm-up/decay schedule, gradient accumulation (the final partial window is averaged over its actual number of micro-batches), gradient clipping and mixed precision, updating the weight EMA after every optimizer step → after each epoch evaluate the **EMA weights** on validation (loss and **macro-F1 at threshold 0.5**) → keep the best epoch (strict improvement; ties keep the earlier epoch) → early stopping after `EARLY_STOPPING_PATIENCE` epochs without improvement → reload the best weights → predict validation → tune thresholds on validation and **save them** → only then predict the test partition once.
+# * **Validation-only hyperparameter search.** Before the final runs of a searched experiment, every candidate of the search space is trained once with the search seed and scored by its best validation macro-F1 (ties: validation micro-F1, then candidate order). Search runs end after the validation evaluation: **they never load or predict the test partition**. The winner is frozen in `configs/selected_hyperparameters.json`, together with every candidate's validation score, before any final run of that experiment starts; the final runs (all seeds) use it unchanged. A1–A5 and S1 reuse E6's frozen selection.
 # * **Logs only show validation numbers.** Test metrics are written to disk and first displayed in Section 21.
-# * **Resume:** each run has a manifest with a configuration fingerprint (dataset hash, split hash, backbone + revision, architecture flags, loss, all hyperparameters, seed, mode). A completed run with the same fingerprint and intact artifacts is skipped; a completed run with a *different* fingerprint stops execution (unless `ALLOW_RERUN_ON_CONFIG_MISMATCH=True`, which archives it first). Interrupted or failed runs restart from epoch 0. Mixed-precision mode and device are recorded but not fingerprinted, so a run can be resumed on another Kaggle GPU.
-# * **Failures** (including CUDA out-of-memory) are recorded with the traceback and an actionable message; the comparison settings are never changed automatically.
+# * **Resume:** every run (search or final) has a manifest with a configuration fingerprint (dataset hash, split hash, backbone + revision, architecture flags, loss and all hyperparameters, seed, stage, mode). A completed run with the same fingerprint and intact artifacts is skipped; a completed run or frozen selection with a *different* fingerprint stops execution (unless `ALLOW_RERUN_ON_CONFIG_MISMATCH=True`, which archives it first). Interrupted or failed runs restart from epoch 0. Mixed-precision mode and device are recorded but not fingerprinted, so a run can be resumed on another Kaggle GPU.
+# * **Failures** (including CUDA out-of-memory) are recorded with the traceback and an actionable message; comparison settings are never changed automatically, and no selection is frozen from an incomplete search.
 
 # %%
 RUN_ROOT = DIRS["logs"] / "runs"
 OOM_ADVICE = ("CUDA out of memory. Do not change settings for only some experiments. Either set GRADIENT_CHECKPOINTING=True "
               "(same optimisation, not fingerprinted) and re-run, or reduce BATCH_SIZE and raise GRADIENT_ACCUMULATION_STEPS "
               "together (e.g. 4 and 4 keeps the effective batch of 16) in a fresh OUTPUT_ROOT so all runs share the new setting.")
+SELECTION_FILE = DIRS["configs"] / "selected_hyperparameters.json"
+SEARCH_RESULTS_FILE = DIRS["configs"] / "hyperparameter_search_results.csv"
+SELECTION_RULE = "max validation macro-F1@0.5 at the best epoch; ties -> validation micro-F1@0.5 -> earlier candidate"
+LOSS_TAGS = {"weighted_bce": "wbce", "bce": "bce", "asymmetric": "asl"}
+
+
+class SearchIncompleteError(RuntimeError):
+    """Raised when a hyperparameter search has failed candidates; nothing is frozen from a partial search."""
 
 
 def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def hp_tag(hp: Dict[str, Any]) -> str:
+    """Short, file-name-safe label of the searched hyperparameters (e.g. 'lr3e-05_wbce')."""
+    parts = []
+    for key in EFFECTIVE["search_space"]:
+        value = hp[key]
+        if key == "loss_type":
+            parts.append(LOSS_TAGS.get(value, str(value)))
+        elif key == "encoder_learning_rate":
+            parts.append(f"lr{value:g}")
+        elif key == "ema_decay":
+            parts.append(f"ema{value:g}" if value else "noema")
+        else:
+            parts.append(f"{''.join(w[0] for w in key.split('_'))}{value:g}")
+    return "_".join(parts) or "default"
+
+
+def search_candidates() -> List[Dict[str, Any]]:
+    space = EFFECTIVE["search_space"]
+    keys = list(space)
+    return [{**BASE_HYPERPARAMETERS, **dict(zip(keys, values))} for values in itertools.product(*(space[k] for k in keys))]
+
+
+def alternative_loss(loss_type: str) -> str:
+    return "bce" if loss_type != "bce" else "weighted_bce"
+
+
 def run_name(exp_id: str, seed: int) -> str:
     return f"{exp_id}_seed{seed}"
+
+
+def search_run_name(exp_id: str, hp: Dict[str, Any], seed: int) -> str:
+    return f"{exp_id}_search_{hp_tag(hp)}_seed{seed}"
 
 
 def run_paths(name: str) -> Dict[str, Path]:
@@ -30,28 +69,30 @@ def run_paths(name: str) -> Dict[str, Path]:
             "metrics": DIRS["metrics"] / f"{name}_metrics.json", "checkpoint": DIRS["checkpoints"] / name}
 
 
-def run_fingerprint(spec: ExperimentSpec, seed: int) -> Tuple[str, Dict[str, Any]]:
+def run_fingerprint(spec: ExperimentSpec, seed: int, hp: Dict[str, Any], stage: str = "final") -> Tuple[str, Dict[str, Any]]:
     src = model_source(spec.backbone)
+    loss_type = hp["loss_type"]
     payload = {
-        "pipeline_version": PIPELINE_VERSION, "run_mode": RUN_MODE, "result_stamp": RESULT_STAMP,
+        "pipeline_version": PIPELINE_VERSION, "run_mode": RUN_MODE, "result_stamp": RESULT_STAMP, "stage": stage,
         "dataset_sha256": DATASET_SHA256, "split_hash": SPLIT_HASH, "active_split_sizes": ACTIVE_SPLIT_SIZES,
         "placeholder_policy": PLACEHOLDER_POLICY, "backbone": spec.backbone, "checkpoint": MODEL_CHECKPOINTS[spec.backbone],
         "revision": src["revision"], "model_source_kind": src["kind"], "local_path": src["source"] if src["kind"] == "local_path" else None,
-        "architecture": spec.architecture, "flags": spec.flags(), "loss_type": spec.loss_type, "seed": seed,
+        "architecture": spec.architecture, "flags": spec.flags(), "loss_type": loss_type, "seed": seed,
         "hyperparameters": {
+            **{key: hp[key] for key in HP_KEYS},
             "max_length": MAX_LENGTH, "batch_size": BATCH_SIZE, "eval_batch_size": EVAL_BATCH_SIZE,
             "gradient_accumulation_steps": GRADIENT_ACCUMULATION_STEPS, "epochs": EFFECTIVE["epochs"],
-            "max_train_batches": EFFECTIVE["max_train_batches"], "encoder_lr": ENCODER_LEARNING_RATE, "head_lr": HEAD_LEARNING_RATE,
-            "weight_decay": WEIGHT_DECAY, "warmup_ratio": WARMUP_RATIO, "dropout": DROPOUT, "patience": EARLY_STOPPING_PATIENCE,
+            "max_train_batches": EFFECTIVE["max_train_batches"], "patience": EARLY_STOPPING_PATIENCE,
             "min_delta": EARLY_STOPPING_MIN_DELTA, "max_grad_norm": MAX_GRAD_NORM,
             "category_loss_weight": CATEGORY_LOSS_WEIGHT if spec.architecture == "sacr" and spec.use_auxiliary_category else None,
             "sarcasm_prelim_loss_weight": SARCASM_PRELIM_LOSS_WEIGHT if spec.architecture == "sacr" and spec.use_sarcasm_gate else None,
-            "pos_weight": POS_WEIGHT.tolist() if spec.loss_type == "weighted_bce" else None,
-            "pos_weight_cap": POS_WEIGHT_CAP if spec.loss_type == "weighted_bce" else None,
-            "asl": [ASL_GAMMA_NEG, ASL_GAMMA_POS, ASL_CLIP] if spec.loss_type == "asymmetric" else None,
+            "pos_weight": POS_WEIGHT.tolist() if loss_type == "weighted_bce" else None,
+            "pos_weight_cap": POS_WEIGHT_CAP if loss_type == "weighted_bce" else None,
+            "asl": [ASL_GAMMA_NEG, ASL_GAMMA_POS, ASL_CLIP] if loss_type == "asymmetric" else None,
             "task_attention_dim": TASK_ATTENTION_DIM if spec.architecture == "sacr" else None,
             "relation_heads": RELATION_ATTENTION_HEADS if spec.architecture == "sacr" and spec.use_label_relation_attention else None,
-            "default_threshold": DEFAULT_THRESHOLD, "threshold_grid": THRESHOLD_GRID if TUNE_THRESHOLDS else None,
+            "default_threshold": DEFAULT_THRESHOLD,
+            "threshold_grid": THRESHOLD_GRID if TUNE_THRESHOLDS and stage == "final" else None,
             "deterministic": DETERMINISTIC,
         },
     }
@@ -68,9 +109,11 @@ def keep_checkpoint(spec: ExperimentSpec, seed: int) -> bool:
     return False
 
 
-def required_artifacts(name: str) -> List[Path]:
+def required_artifacts(name: str, stage: str = "final") -> List[Path]:
     paths = run_paths(name)
-    return [paths[k] for k in ("manifest", "history", "thresholds", "val_predictions", "test_predictions", "metrics")]
+    keys = ("manifest", "history", "metrics") if stage == "search" else (
+        "manifest", "history", "thresholds", "val_predictions", "test_predictions", "metrics")
+    return [paths[k] for k in keys]
 
 
 def archive_run(name: str, reason: str) -> Optional[Path]:
@@ -86,7 +129,7 @@ def archive_run(name: str, reason: str) -> Optional[Path]:
     return target
 
 
-def existing_run_state(name: str, fingerprint: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+def existing_run_state(name: str, fingerprint: str, stage: str = "final") -> Tuple[str, Optional[Dict[str, Any]]]:
     manifest_path = run_paths(name)["manifest"]
     if not manifest_path.is_file():
         return "new", None
@@ -98,7 +141,7 @@ def existing_run_state(name: str, fingerprint: str) -> Tuple[str, Optional[Dict[
                 f"vs {fingerprint}). Completed results are never overwritten silently. Restore the original settings, use a new "
                 "OUTPUT_ROOT, or set ALLOW_RERUN_ON_CONFIG_MISMATCH=True to archive and retrain it.")
         return "rerun", previous
-    if previous.get("status") == "completed" and all(p.exists() for p in required_artifacts(name)):
+    if previous.get("status") == "completed" and all(p.exists() for p in required_artifacts(name, stage)):
         return "skip", previous
     return "rerun", previous
 
@@ -118,7 +161,8 @@ def to_device(batch: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
     return {k: v.to(DEVICE, non_blocking=True) for k, v in batch.items()}
 
 
-def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, scaler, epoch: int, max_batches: Optional[int], desc: str) -> Dict[str, float]:
+def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, scaler, epoch: int, max_batches: Optional[int], desc: str,
+                    ema: Optional[WeightEMA] = None) -> Dict[str, float]:
     model.train()
     optimizer.zero_grad(set_to_none=True)
     n_batches = len(loader) if max_batches is None else min(len(loader), max_batches)
@@ -148,6 +192,8 @@ def train_one_epoch(model, loader, loss_fn, optimizer, scheduler, scaler, epoch:
             scheduler.step()
             optimizer.zero_grad(set_to_none=True)
             optimizer_steps += 1
+            if ema is not None:
+                ema.update(model)
         size = batch["labels"].shape[0]
         examples += size
         for key in ("total", "main", "category", "sarcasm_prelim"):
@@ -260,47 +306,57 @@ def load_checkpoint(name: str) -> Tuple[nn.Module, ExperimentSpec]:
     return model.to(DEVICE).eval(), spec
 
 
-def train_and_evaluate(spec: ExperimentSpec, seed: int, name: str, paths: Dict[str, Path]) -> Dict[str, Any]:
+def train_and_evaluate(spec: ExperimentSpec, seed: int, name: str, paths: Dict[str, Path], hp: Dict[str, Any],
+                       stage: str = "final") -> Dict[str, Any]:
     set_global_seed(seed, DETERMINISTIC)
     datasets = get_tokenized_splits(spec.backbone)
     train_loader = make_loader(datasets["train"], BATCH_SIZE, True, spec.backbone, seed)
     val_loader = make_loader(datasets["val"], EVAL_BATCH_SIZE, False, spec.backbone)
     set_global_seed(seed, DETERMINISTIC)  # identical head initialisation regardless of loader construction
     encoder, loading = load_pretrained_encoder(spec.backbone)
-    model = build_model(spec, encoder)
+    model = build_model(spec, encoder, dropout=hp["dropout"])
     if GRADIENT_CHECKPOINTING:
         model.encoder.gradient_checkpointing_enable()
     model.to(DEVICE)
     parameters = count_parameters(model)
-    loss_fn = MultiTaskLoss(spec, POS_WEIGHT).to(DEVICE)
-    optimizer = build_optimizer(model)
+    loss_fn = MultiTaskLoss(spec, POS_WEIGHT, hp["loss_type"]).to(DEVICE)
+    optimizer = build_optimizer(model, hp)
     batches_per_epoch = len(train_loader) if EFFECTIVE["max_train_batches"] is None else min(len(train_loader), EFFECTIVE["max_train_batches"])
     steps_per_epoch = math.ceil(batches_per_epoch / GRADIENT_ACCUMULATION_STEPS)
     total_steps = steps_per_epoch * EFFECTIVE["epochs"]
-    scheduler, warmup_steps = build_linear_warmup_scheduler(optimizer, total_steps, WARMUP_RATIO)
+    scheduler, warmup_steps = build_linear_warmup_scheduler(optimizer, total_steps, hp["warmup_ratio"])
     scaler = make_grad_scaler()
+    ema = WeightEMA(model, hp["ema_decay"]) if hp["ema_decay"] else None
     if DEVICE.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
-    history, best_state = [], None
+    history, best_state, best_val = [], None, None
     best_score, best_epoch, stale = -float("inf"), None, 0
     for epoch in range(1, EFFECTIVE["epochs"] + 1):
         started = time.perf_counter()
-        stats = train_one_epoch(model, train_loader, loss_fn, optimizer, scheduler, scaler, epoch, EFFECTIVE["max_train_batches"], name)
+        stats = train_one_epoch(model, train_loader, loss_fn, optimizer, scheduler, scaler, epoch, EFFECTIVE["max_train_batches"], name, ema)
         train_seconds = time.perf_counter() - started
+        if ema is not None:
+            ema.swap_in(model)   # evaluate (and checkpoint) the averaged weights
         val = predict(model, val_loader, loss_fn, desc=f"{name} | validation")
-        val_metrics = compute_multilabel_metrics(val["labels"], val["probs"], DEFAULT_THRESHOLD)["aggregate"]
+        val_full = compute_multilabel_metrics(val["labels"], val["probs"], DEFAULT_THRESHOLD)
+        val_metrics = val_full["aggregate"]
         improved = val_metrics["macro_f1"] > best_score + EARLY_STOPPING_MIN_DELTA
         if improved:
             best_score, best_epoch, stale = val_metrics["macro_f1"], epoch, 0
             best_state = {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
+            best_val = {"metrics": val_full, "losses": val["losses"]}
         else:
             stale += 1
+        if ema is not None:
+            ema.swap_out(model)
+        encoder_lrs = [g["lr"] for g in optimizer.param_groups if g["name"].startswith("encoder")]
         row = {"epoch": epoch, **stats, "val_loss_total": val["losses"].get("total"), "val_loss_main": val["losses"].get("main"),
                "val_loss_category": val["losses"].get("category"), "val_loss_sarcasm_prelim": val["losses"].get("sarcasm_prelim"),
                "val_macro_f1@0.5": val_metrics["macro_f1"], "val_micro_f1@0.5": val_metrics["micro_f1"],
-               "lr_encoder": optimizer.param_groups[0]["lr"], "lr_head": optimizer.param_groups[-1]["lr"],
-               "train_seconds": train_seconds, "val_seconds": val["seconds"], "improved": improved,
-               "peak_gpu_memory_gib": torch.cuda.max_memory_allocated() / 2**30 if DEVICE.type == "cuda" else None}
+               "lr_encoder_top": max(encoder_lrs) if encoder_lrs else None,
+               "lr_head": next((g["lr"] for g in optimizer.param_groups if g["name"].startswith("head")), None),
+               "evaluated_weights": "ema" if ema is not None else "raw", "train_seconds": train_seconds, "val_seconds": val["seconds"],
+               "improved": improved, "peak_gpu_memory_gib": torch.cuda.max_memory_allocated() / 2**30 if DEVICE.type == "cuda" else None}
         history.append(row)
         write_csv(pd.DataFrame(history), paths["history"])
         log(f"  {name} epoch {epoch}: train loss {stats['train_loss_total']:.4f} | val loss {val['losses']['total']:.4f} | "
@@ -308,6 +364,22 @@ def train_and_evaluate(spec: ExperimentSpec, seed: int, name: str, paths: Dict[s
         if stale >= EARLY_STOPPING_PATIENCE:
             log(f"  {name}: early stopping after epoch {epoch} (best epoch {best_epoch}).")
             break
+    epoch_seconds = [h["train_seconds"] for h in history]
+    result = {
+        "stage": stage, "hyperparameters": hp, "hyperparameter_tag": hp_tag(hp), "best_epoch": best_epoch,
+        "epochs_completed": len(history), "early_stopped": len(history) < EFFECTIVE["epochs"], "best_val_macro_f1@0.5": best_score,
+        "best_val_micro_f1@0.5": best_val["metrics"]["aggregate"]["micro_f1"], "parameters": parameters, "encoder_loading": loading,
+        "planned_optimizer_steps": total_steps, "warmup_steps": warmup_steps, "batches_per_epoch": batches_per_epoch,
+        "mean_train_seconds_per_epoch": float(np.mean(epoch_seconds)),
+        "peak_gpu_memory_gib": torch.cuda.max_memory_allocated() / 2**30 if DEVICE.type == "cuda" else None,
+    }
+    if stage == "search":   # validation-only: the test partition is neither loaded nor predicted
+        write_json(paths["metrics"], {"run": name, "experiment": spec.exp_id, "seed": seed, "stage": "search", "result_type": RESULT_STAMP,
+                                      "hyperparameters": hp, "best_epoch": best_epoch, "selection": "validation macro-F1 at threshold 0.5",
+                                      "validation": {"default_threshold": best_val["metrics"], "losses": best_val["losses"]},
+                                      "test_evaluated": False})
+        del model, optimizer, scheduler, scaler, best_state, encoder, ema
+        return {**result, "test_evaluated": False, "artifacts": {k: str(paths[k]) for k in ("manifest", "history", "metrics")}}
     model.load_state_dict(best_state)
     is_sacr = spec.architecture == "sacr"
     val_final = predict(model, val_loader, loss_fn, collect_details=is_sacr, desc=f"{name} | validation (selected)")
@@ -321,8 +393,9 @@ def train_and_evaluate(spec: ExperimentSpec, seed: int, name: str, paths: Dict[s
     test_loader = make_loader(datasets["test"], EVAL_BATCH_SIZE, False, spec.backbone)
     test_evaluated_at = utc_now()
     test_final = predict(model, test_loader, loss_fn, collect_details=is_sacr, desc=f"{name} | test (locked)")
-    metrics = {"run": name, "experiment": spec.exp_id, "seed": seed, "result_type": RESULT_STAMP, "best_epoch": best_epoch,
-               "selection": "validation macro-F1 at threshold 0.5", "thresholds": threshold_values}
+    metrics = {"run": name, "experiment": spec.exp_id, "seed": seed, "stage": "final", "result_type": RESULT_STAMP,
+               "hyperparameters": hp, "best_epoch": best_epoch, "selection": "validation macro-F1 at threshold 0.5",
+               "thresholds": threshold_values, "test_evaluated": True}
     for split, pred in [("validation", val_final), ("test", test_final)]:
         metrics[split] = {"default_threshold": compute_multilabel_metrics(pred["labels"], pred["probs"], DEFAULT_THRESHOLD),
                           "tuned_thresholds": compute_multilabel_metrics(pred["labels"], pred["probs"], threshold_values),
@@ -332,29 +405,24 @@ def train_and_evaluate(spec: ExperimentSpec, seed: int, name: str, paths: Dict[s
     write_json(paths["metrics"], metrics)
     write_csv(prediction_frame(val_final, "val", threshold_values), paths["val_predictions"])
     write_csv(prediction_frame(test_final, "test", threshold_values), paths["test_predictions"])
-    epoch_seconds = [h["train_seconds"] for h in history]
-    result = {
-        "best_epoch": best_epoch, "epochs_completed": len(history), "early_stopped": len(history) < EFFECTIVE["epochs"],
-        "best_val_macro_f1@0.5": best_score, "parameters": parameters, "encoder_loading": loading,
-        "planned_optimizer_steps": total_steps, "warmup_steps": warmup_steps, "batches_per_epoch": batches_per_epoch,
-        "mean_train_seconds_per_epoch": float(np.mean(epoch_seconds)),
-        "test_inference_seconds": test_final["seconds"], "test_inference_ms_per_example": 1000 * test_final["seconds"] / max(1, test_final["n"]),
-        "inference_batch_size": EVAL_BATCH_SIZE, "peak_gpu_memory_gib": torch.cuda.max_memory_allocated() / 2**30 if DEVICE.type == "cuda" else None,
+    result.update({
+        "test_evaluated": True, "test_inference_seconds": test_final["seconds"],
+        "test_inference_ms_per_example": 1000 * test_final["seconds"] / max(1, test_final["n"]), "inference_batch_size": EVAL_BATCH_SIZE,
         "thresholds_frozen_before_test": True, "test_evaluated_at_utc": test_evaluated_at,
         "artifacts": {k: str(p) for k, p in paths.items() if k != "dir"},
-    }
+    })
     if keep_checkpoint(spec, seed):
         result["checkpoint_dir"] = str(save_checkpoint(model, spec, seed, name, {"best_epoch": best_epoch, "split_hash": SPLIT_HASH,
-                                                                                    "thresholds": threshold_values}))
-    del model, optimizer, scheduler, scaler, best_state, encoder
+                                                                                    "thresholds": threshold_values, "hyperparameters": hp}))
+    del model, optimizer, scheduler, scaler, best_state, encoder, ema
     return result
 
 
-def execute_run(spec: ExperimentSpec, seed: int) -> Dict[str, Any]:
-    name = run_name(spec.exp_id, seed)
+def execute_run(spec: ExperimentSpec, seed: int, hp: Dict[str, Any], stage: str = "final") -> Dict[str, Any]:
+    name = run_name(spec.exp_id, seed) if stage == "final" else search_run_name(spec.exp_id, hp, seed)
     paths = run_paths(name)
-    fingerprint, payload = run_fingerprint(spec, seed)
-    state, previous = existing_run_state(name, fingerprint)
+    fingerprint, payload = run_fingerprint(spec, seed, hp, stage)
+    state, previous = existing_run_state(name, fingerprint, stage)
     if state == "skip":
         log(f"[skip] {name}: completed earlier with identical configuration (fingerprint {fingerprint}).")
         return previous
@@ -362,17 +430,19 @@ def execute_run(spec: ExperimentSpec, seed: int) -> Dict[str, Any]:
         archived = archive_run(name, f"previous status {previous.get('status')}; fingerprint {previous.get('fingerprint')} -> {fingerprint}")
         log(f"[rerun] {name}: previous attempt ({previous.get('status')}) archived to {archived}.")
     paths["dir"].mkdir(parents=True, exist_ok=True)
-    manifest = {"run": name, "experiment": spec.exp_id, "description": spec.description, "group": spec.group,
+    manifest = {"run": name, "stage": stage, "experiment": spec.exp_id, "description": spec.description, "group": spec.group,
                 "backbone": spec.backbone, "checkpoint_id": MODEL_CHECKPOINTS[spec.backbone], "seed": seed,
+                "hyperparameters": hp, "hyperparameter_tag": hp_tag(hp),
                 "fingerprint": fingerprint, "configuration": payload, "status": "running", "started_at_utc": utc_now(),
                 "result_type": RESULT_STAMP, "split_hash": SPLIT_HASH, "dataset_sha256": DATASET_SHA256,
                 "device": str(DEVICE), "gpu": GPU_INFO.get("gpu_name"), "amp_dtype": str(AMP_DTYPE),
                 "gradient_checkpointing": GRADIENT_CHECKPOINTING, "torch": torch.__version__, "transformers": transformers.__version__}
     write_json(paths["manifest"], manifest)
-    log(f"[train] {name}: {spec.description} | backbone {MODEL_CHECKPOINTS[spec.backbone]} | seed {seed}")
+    log(f"[{'search' if stage == 'search' else 'train'}] {name}: {spec.description} | {MODEL_CHECKPOINTS[spec.backbone]} | "
+        f"seed {seed} | {hp_tag(hp)}")
     started = time.perf_counter()
     try:
-        manifest.update(train_and_evaluate(spec, seed, name, paths))
+        manifest.update(train_and_evaluate(spec, seed, name, paths, hp, stage))
         manifest["status"] = "completed"
     except KeyboardInterrupt:
         manifest["status"] = "interrupted"
@@ -394,23 +464,124 @@ def execute_run(spec: ExperimentSpec, seed: int) -> Dict[str, Any]:
 
 
 RUN_MANIFESTS: Dict[str, Dict[str, Any]] = {}
+SEARCH_MANIFESTS: Dict[str, Dict[str, Any]] = {}
+
+
+def load_selections() -> Dict[str, Any]:
+    return read_json(SELECTION_FILE) if SELECTION_FILE.is_file() else {}
+
+
+def search_fingerprint(exp_id: str) -> str:
+    spec = EXPERIMENT_REGISTRY[exp_id]
+    candidates = [run_fingerprint(spec, SEARCH_SEED_EFFECTIVE, hp, "search")[0] for hp in search_candidates()]
+    return sha256_text(json.dumps({"candidates": candidates, "rule": SELECTION_RULE}))[:20]
+
+
+def frozen_selection(exp_id: str) -> Optional[Dict[str, Any]]:
+    entry = load_selections().get(exp_id)
+    if entry is None:
+        return None
+    current = search_fingerprint(exp_id)
+    if entry.get("search_fingerprint") != current:
+        if not ALLOW_RERUN_ON_CONFIG_MISMATCH:
+            raise RuntimeError(
+                f"The frozen hyperparameter selection for {exp_id} was made with a different configuration (search fingerprint "
+                f"{entry.get('search_fingerprint')} vs {current}). Restore the original settings, use a new OUTPUT_ROOT, or set "
+                "ALLOW_RERUN_ON_CONFIG_MISMATCH=True to repeat the search.")
+        return None
+    return entry
+
+
+def search_results_frame() -> pd.DataFrame:
+    rows = []
+    for exp_id, entry in load_selections().items():
+        for row in entry["candidates"]:
+            rows.append({**row, "selected": row["tag"] == entry["tag"], "frozen_at_utc": entry["frozen_at_utc"]})
+    return pd.DataFrame(rows)
+
+
+def run_hyperparameter_search(exp_id: str) -> Dict[str, Any]:
+    spec = EXPERIMENT_REGISTRY[exp_id]
+    candidates = search_candidates()
+    log(f"[search] {exp_id}: {len(candidates)} candidate(s) with seed {SEARCH_SEED_EFFECTIVE}; selected on validation only "
+        f"({SELECTION_RULE}).")
+    rows = []
+    for order, hp in enumerate(candidates):
+        manifest = execute_run(spec, SEARCH_SEED_EFFECTIVE, hp, stage="search")
+        SEARCH_MANIFESTS[manifest["run"]] = manifest
+        rows.append({"experiment": exp_id, "candidate": order, "tag": hp_tag(hp), **{k: hp[k] for k in EFFECTIVE["search_space"]},
+                     "status": manifest["status"], "best_epoch": manifest.get("best_epoch"),
+                     "val_macro_f1@0.5": manifest.get("best_val_macro_f1@0.5"), "val_micro_f1@0.5": manifest.get("best_val_micro_f1@0.5"),
+                     "run": manifest["run"]})
+    failed = [r["tag"] for r in rows if r["status"] != "completed"]
+    if failed:
+        raise SearchIncompleteError(f"Hyperparameter search for {exp_id} is incomplete (failed: {failed}); no selection is frozen "
+                                    "from a partial search. Fix the failure (see the run manifests) and re-run; completed candidates are skipped.")
+    best = max(rows, key=lambda r: (r["val_macro_f1@0.5"], r["val_micro_f1@0.5"], -r["candidate"]))
+    selections = load_selections()
+    selections[exp_id] = {"hyperparameters": candidates[best["candidate"]], "tag": best["tag"], "search_seed": SEARCH_SEED_EFFECTIVE,
+                          "selection_rule": SELECTION_RULE, "search_fingerprint": search_fingerprint(exp_id),
+                          "frozen_at_utc": utc_now(), "test_partition_used": False, "candidates": rows}
+    write_json(SELECTION_FILE, selections)
+    write_csv(search_results_frame(), SEARCH_RESULTS_FILE)
+    log(f"[search] {exp_id}: selected {best['tag']} (validation macro-F1@0.5 {best['val_macro_f1@0.5']:.4f}); frozen before any final run.")
+    return selections[exp_id]
+
+
+def resolve_hyperparameters(exp_id: str, allow_search: bool = True) -> Optional[Dict[str, Any]]:
+    """Hyperparameters of an experiment: its frozen validation selection, E6's for A1-A5/S1, or the defaults."""
+    canonical = canonical_id(exp_id)
+    spec = EXPERIMENT_REGISTRY[canonical]
+    root = hyperparameter_root(canonical)
+    if root != canonical:
+        hp = resolve_hyperparameters(root, allow_search)
+        if hp is None:
+            return None
+        hp = dict(hp)
+    elif RUN_HYPERPARAMETER_SEARCH and canonical in SEARCH_EXPERIMENTS:
+        entry = frozen_selection(canonical)
+        if entry is None:
+            if not allow_search:
+                return None
+            entry = run_hyperparameter_search(canonical)
+        hp = dict(entry["hyperparameters"])
+    else:
+        hp = dict(BASE_HYPERPARAMETERS)
+    if spec.loss_type == "alternative":
+        hp["loss_type"] = alternative_loss(hp["loss_type"])
+    return hp
 
 
 def run_experiments(exp_ids: Sequence[str], seeds: Optional[Sequence[int]] = None) -> pd.DataFrame:
-    """Train/evaluate the selected experiments for the selected seeds; returns a validation-only status table."""
+    """Validation-only search (if needed), then final runs for the selected seeds; returns a validation-only status table."""
     seeds = list(ACTIVE_SEEDS if seeds is None else seeds)
-    rows = []
+    rows, searched = [], []
     for exp_id in dict.fromkeys(canonical_id(e) for e in exp_ids):
         if exp_id not in SELECTED_CANONICAL:
             rows.append({"run": exp_id, "status": "not selected this session"})
             continue
+        try:
+            hp = resolve_hyperparameters(exp_id)
+        except SearchIncompleteError as exc:
+            log(f"[FAILED] {exc}")
+            rows.append({"run": exp_id, "status": "hyperparameter search incomplete", "error": str(exc)})
+            if STOP_ON_FAILURE:
+                raise
+            continue
+        searched.append(hyperparameter_root(exp_id))
         for seed in seeds:
-            manifest = execute_run(EXPERIMENT_REGISTRY[exp_id], seed)
+            manifest = execute_run(EXPERIMENT_REGISTRY[exp_id], seed, hp, "final")
             RUN_MANIFESTS[manifest["run"]] = manifest
-            rows.append({"run": manifest["run"], "status": manifest["status"], "best_epoch": manifest.get("best_epoch"),
-                         "epochs_completed": manifest.get("epochs_completed"),
+            rows.append({"run": manifest["run"], "status": manifest["status"], "hyperparameters": hp_tag(hp),
+                         "best_epoch": manifest.get("best_epoch"), "epochs_completed": manifest.get("epochs_completed"),
                          "best_val_macro_f1@0.5": manifest.get("best_val_macro_f1@0.5"),
                          "wall_minutes": (manifest.get("wall_seconds") or 0) / 60, "error": manifest.get("error", "")})
+    search_table = search_results_frame()
+    if len(search_table):
+        shown = search_table[search_table["experiment"].isin(searched)]
+        if len(shown):
+            print("Validation-only hyperparameter search (selected = frozen setting):")
+            display(shown.drop(columns=["run", "frozen_at_utc"]))
     table = pd.DataFrame(rows)
     display(table)
     return table

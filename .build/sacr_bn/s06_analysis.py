@@ -25,12 +25,15 @@ def collect_run_status() -> pd.DataFrame:
     rows = []
     for exp_id in EXPERIMENT_REGISTRY:
         canonical = canonical_id(exp_id)
+        hp = resolve_hyperparameters(canonical, allow_search=False)
         for seed in ALL_MODE_SEEDS:
             name = run_name(canonical, seed)
             path = run_paths(name)["manifest"]
-            expected = run_fingerprint(EXPERIMENT_REGISTRY[canonical], seed)[0]
-            status, detail = "not run", ""
-            if path.is_file():
+            expected = run_fingerprint(EXPERIMENT_REGISTRY[canonical], seed, hp, "final")[0] if hp is not None else None
+            status, detail = "not run", "" if hp is not None else "no frozen hyperparameter selection yet"
+            if path.is_file() and hp is None:
+                status, detail = "stale", "run exists but its hyperparameter selection is missing"
+            elif path.is_file():
                 manifest = read_json(path)
                 status = manifest.get("status", "unknown")
                 if manifest.get("fingerprint") != expected:
@@ -40,7 +43,8 @@ def collect_run_status() -> pd.DataFrame:
                 elif status != "completed":
                     detail = manifest.get("error", "")
             rows.append({"experiment": exp_id, "canonical_run": name, "canonical": canonical, "seed": seed,
-                         "status": status, "usable": status == "completed", "detail": detail})
+                         "hyperparameters": hp_tag(hp) if hp is not None else "", "status": status,
+                         "usable": status == "completed", "detail": detail})
     return pd.DataFrame(rows)
 
 
@@ -114,6 +118,12 @@ def metric_table(exp_ids: Sequence[str], columns: Sequence[Tuple[str, str, str]]
     return pd.DataFrame(shown), pd.DataFrame(numeric)
 
 
+SEARCH_TABLE = search_results_frame()
+if len(SEARCH_TABLE):
+    write_csv(SEARCH_TABLE, DIRS["metrics"] / "hyperparameter_search_validation_results.csv")
+    print("Validation-only hyperparameter search (validation macro-F1 at 0.5; the test partition was never used):")
+    display(SEARCH_TABLE.pivot_table(index="experiment", columns="tag", values="val_macro_f1@0.5", aggfunc="first").round(4))
+    display(SEARCH_TABLE[SEARCH_TABLE["selected"]][["experiment", "tag", "val_macro_f1@0.5", "val_micro_f1@0.5", "best_epoch"]])
 print("Run status (all experiments x configured seeds):")
 display(RUN_STATUS.pivot_table(index="experiment", columns="seed", values="status", aggfunc="first").reindex(list(EXPERIMENT_REGISTRY)))
 if not USABLE:

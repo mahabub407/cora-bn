@@ -3,31 +3,32 @@
   "scenarios": {
     "1_smoke": {
       "status": "passed",
-      "seconds": 61.7,
+      "seconds": 45.6,
       "runs": 12,
+      "search_runs": 12,
       "figures": 32,
-      "paper_tables": 7,
+      "paper_tables": 8,
       "checklist": {
-        "PASS": 12,
+        "PASS": 13,
         "INFO": 1
       },
-      "zip_entries": 220
+      "zip_entries": 261
     },
     "2_resume": {
       "status": "passed",
       "skipped_runs": 12,
-      "seconds": 52.2
+      "seconds": 38.9
     },
     "3_full_two_seeds": {
       "status": "passed",
-      "seconds": 534.6,
+      "seconds": 416.1,
       "entries": 28,
       "checklist": {
-        "PASS": 12,
+        "PASS": 13,
         "INFO": 1
       },
       "bootstrap_comparisons": 12,
-      "a6_minus_a0_observed": 0.002698759380830029,
+      "a6_minus_a0_observed": 0.0,
       "identical_run_ci": [
         0.0,
         0.0
@@ -35,7 +36,7 @@
     },
     "4_config_mismatch_protection": {
       "status": "passed",
-      "error": "RuntimeError: Run E1_seed42 was already completed with a different configuration (fingerprint 441aee8ca5114a7ceecf vs 739d07909c85afb76cdc). Completed results are never overw"
+      "error": "RuntimeError: The frozen hyperparameter selection for E1 was made with a different configuration (search fingerprint 5d08f1480edf44a180a7 vs 39c767451f0ef904529a). Restore th"
     },
     "5_unknown_label_rejected": {
       "status": "passed",
@@ -44,15 +45,19 @@
     "6_partial_schedule": {
       "status": "passed",
       "checklist": {
-        "PASS": 10,
+        "PASS": 11,
         "INCOMPLETE": 2,
         "INFO": 1
       },
-      "seconds": 28.2
+      "seconds": 17.0
+    },
+    "7_search_disabled": {
+      "status": "passed",
+      "seconds": 26.7
     }
   },
   "status": "passed",
-  "total_seconds": 704.3,
+  "total_seconds": 560.8,
   "environment": {
     "torch": "2.9.1",
     "transformers": "4.57.6",

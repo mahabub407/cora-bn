@@ -25,7 +25,7 @@ Kaggle interface labels change from time to time; the settings above are the one
 
 1. In **Section 3** set `RUN_MODE = "smoke"`.
 2. **Run All**.
-3. Smoke mode uses the *real* models and the *same persisted split*, but only 96/48/48 records per partition, one epoch of at most 6 batches and one seed, for every experiment E1–E6, A1–A5 and S1. It checks downloads, tokenization, model initialization, forward/backward passes, logging, saving, evaluation, plotting and export.
+3. Smoke mode uses the *real* models and the *same persisted split*, but only 96/48/48 records per partition, one epoch of at most 6 batches and one seed, for every experiment E1–E6, A1–A5 and S1, including a 2-candidate validation-only search per experiment. It checks downloads, tokenization, model initialization, forward/backward passes, the search and its freezing, logging, saving, evaluation, plotting and export.
 4. Outputs go to `/kaggle/working/SACR_BN_SMOKE_DIAGNOSTICS/` (separate from research results) and every file, table and figure is stamped `SMOKE_DIAGNOSTIC__NOT_RESEARCH_RESULTS`.
 5. The final cell (Section 30) must show no `FAIL`. Smoke metrics are meaningless as research numbers.
 
@@ -33,8 +33,15 @@ Kaggle interface labels change from time to time; the settings above are the one
 
 1. In **Section 3** set `RUN_MODE = "full"` (the default).
 2. Prefer **Save Version → Save & Run All (Commit)**: the notebook then runs in the background (Kaggle allows up to about 12 hours per session) and `/kaggle/working` is saved as the version's output. Interactive **Run All** also works but stops when the browser session times out.
-3. The full schedule is 12 distinct configurations (E1–E6, A1–A5, S1; A0 = E3 and A6 = E6 are reused) × 3 seeds = **36 fine-tuning runs**. Each run trains for at most 5 epochs with early stopping. Plan for several GPU hours; the exact time depends on the GPU and was not measured for this delivery.
+3. The full schedule is **36 validation-only search runs** (E1–E6 × 6 candidates: encoder learning rate 2e-5 / 3e-5 / 5e-5 × weighted / unweighted BCE, seed 42) followed by **36 final runs** (12 configurations — E1–E6, A1–A5, S1; A0 = E3 and A6 = E6 are reused — × 3 seeds). Each run trains for at most 10 epochs with early stopping (patience 3), layer-wise learning-rate decay and weight averaging (EMA). Plan for many GPU hours, typically spread over two or more Kaggle sessions (§5); the exact time depends on the GPU and was not measured for this delivery. To shorten it, reduce `SEARCH_SPACE` (for example a single learning rate) before starting — the same grid must then apply to every experiment, which the notebook enforces.
 4. Training cells print **validation** numbers only. Test metrics are computed once per frozen run, saved, and first shown in Section 21.
+
+### How the hyperparameter search works
+
+* For each of E1–E6, every candidate is trained once (seed 42). The candidate with the highest **validation** macro-F1 is frozen in `configs/selected_hyperparameters.json` before any final run of that experiment; the test partition is never loaded during the search.
+* Baselines and SACR-BN models get the identical grid. A1–A5 and S1 reuse E6's selection (S1 with the other BCE variant), so the ablations stay controlled.
+* Results: `metrics/hyperparameter_search_validation_results.csv`, Section 21, and `paper_tables/table_VII_hyperparameter_search` (report it in the paper as the tuning protocol).
+* These steps usually move scores by a few points at most. They cannot guarantee any particular number: the labels were assigned on the full meme (image + text), some identical captions carry conflicting labels, and `violent` is rare. Do not choose settings by looking at test scores — that would invalidate the results.
 
 ### Running a subset (no code changes)
 
@@ -56,7 +63,7 @@ then in a later session `EXPERIMENTS_TO_RUN = ["A1", "A2", "A3", "A4", "A5", "S1
 3. In Section 3 set `RESUME_FROM = "/kaggle/input/<name>/SACR_BN"` (use the actual path shown in the input panel).
 4. Run all cells. The notebook copies the previous files into `/kaggle/working/SACR_BN` (never overwriting files already present), reloads the **persisted split** (it is never regenerated), verifies each run's configuration fingerprint and skips completed runs. Interrupted or failed runs restart from epoch 0.
 
-If you change any hyperparameter, the fingerprints of completed runs no longer match and the notebook **stops** instead of overwriting them. Either restore the settings, start a new `OUTPUT_ROOT`, or set `ALLOW_RERUN_ON_CONFIG_MISMATCH = True` (the old run is archived under `logs/runs/_archived/`, not deleted).
+If you change any hyperparameter, the fingerprints of completed runs no longer match and the notebook **stops** instead of overwriting them. Outputs of the earlier pipeline version (`sacr-bn-1.0`, without the search) cannot be resumed by this version: start it in a fresh output folder (the split is identical, so results remain comparable). Either restore the settings, start a new `OUTPUT_ROOT`, or set `ALLOW_RERUN_ON_CONFIG_MISMATCH = True` (the old run is archived under `logs/runs/_archived/`, not deleted).
 
 ## 6. Where the results are
 
@@ -66,8 +73,10 @@ If you change any hyperparameter, the fingerprints of completed runs no longer m
 ├── README_results.md                factual summary generated from the completed runs
 ├── data_audit/       data-quality report, duplicate/pHash groups, EDA tables, tokenizer statistics
 ├── splits/           dataset_split_manifest.csv, train/val/test_indices.csv, split_statistics.csv, split_integrity_report.json
-├── configs/          global_config.json, experiment_registry.csv, category_mapping.json, per-run thresholds, pos-weights
-├── logs/             runs/<run>/run_manifest.json + history.csv, run_status.csv, integrity_checklist.csv, sacr_bn.log
+├── configs/          global_config.json, experiment_registry.csv, selected_hyperparameters.json, hyperparameter_search_results.csv,
+│                     category_mapping.json, per-run thresholds, pos-weights
+├── logs/             runs/<run>/run_manifest.json + history.csv (search runs: <exp>_search_<tag>_seed42), run_status.csv,
+│                     integrity_checklist.csv, sacr_bn.log
 ├── predictions/      <run>_val.csv and <run>_test.csv (per-meme probabilities, predictions, gate/relation diagnostics)
 ├── metrics/          <run>_metrics.json, aggregated tables, subgroup / violence / category analyses
 ├── figures/          fig00–fig23 as 300-DPI PNG + vector PDF, figure_index.csv
@@ -75,7 +84,7 @@ If you change any hyperparameter, the fingerprints of completed runs no longer m
 ├── explainability/   Integrated-Gradients CSV/JSON/HTML, relation-attention and gate summaries
 ├── error_analysis/   false positives/negatives, E3-vs-E6 and seed disagreements, sarcasm-hate and violence cases
 ├── statistics/       seed summaries, paired cluster-bootstrap confidence intervals
-├── paper_tables/     Tables I–VI as CSV + LaTeX (booktabs)
+├── paper_tables/     Tables I–VII as CSV + LaTeX (booktabs); VII = validation-only hyperparameter search
 ├── environment/      environment.json, installed_packages.txt
 └── checkpoints/      selected model weights (E3 and E6 at the reference seed by default)
 ```
@@ -134,10 +143,10 @@ Validated in a CPU-only cloud container (no GPU, no access to the Hugging Face H
 
 | Environment | Unit tests (`test_sacr_bn_models.py`) | End-to-end notebook (`test_sacr_bn_notebook.py`) |
 |---|---|---|
-| Python 3.13, PyTorch 2.9.1, Transformers 4.57.6, pandas 2.3.3, NumPy 2.5, scikit-learn 1.9.1, Captum 0.9.0 | 64/64 passed | 6/6 scenarios passed |
-| Python 3.13, PyTorch 2.9.1, Transformers 5.22.1, pandas 3.0.5, NumPy 2.5, scikit-learn 1.9.1, Captum 0.9.0 | 64/64 passed | 6/6 scenarios passed |
-| Python 3.11, PyTorch 2.9.1, Transformers 4.44.2, pandas 2.0.3, NumPy 1.26.4, scikit-learn 1.2.2, Captum 0.7.0 | 64/64 passed | 6/6 scenarios passed |
+| Python 3.13, PyTorch 2.9.1, Transformers 4.57.6, pandas 2.3.3, NumPy 2.5, scikit-learn 1.9.1, Captum 0.9.0 | 76/76 passed | 7/7 scenarios passed |
+| Python 3.13, PyTorch 2.9.1, Transformers 5.22.1, pandas 3.0.5, NumPy 2.5, scikit-learn 1.9.1, Captum 0.9.0 | 76/76 passed | 7/7 scenarios passed |
+| Python 3.11, PyTorch 2.9.1, Transformers 4.44.2, pandas 2.0.3, NumPy 1.26.4, scikit-learn 1.2.2, Captum 0.7.0 | 76/76 passed | 7/7 scenarios passed |
 
-The end-to-end scenarios execute every code cell: (1) smoke mode with all 12 configurations, 32 figures, 7 paper tables, ZIP export and a clean integrity checklist; (2) resume, where all completed runs are verified and skipped; (3) full mode with 2 seeds × 2 epochs for all experiments, seed aggregation and bootstrap intervals; (4) refusal to overwrite completed runs after a hyperparameter change; (5) rejection of an unknown annotation value; (6) a partial schedule (only E1) where every analysis section still runs and reports `incomplete`. Reports: `.build/sacr_bn/test_reports/`.
+The end-to-end scenarios execute every code cell: (1) smoke mode with the validation-only search for E1–E6 (selections frozen before any final run, no test outputs from search runs), all 12 configurations, all figures and paper tables, ZIP export and a clean integrity checklist; (2) resume, where completed runs and frozen selections are verified and reused without searching again; (3) full mode with search, 2 seeds × 2 epochs for all experiments, seed aggregation and bootstrap intervals; (4) refusal to reuse runs or selections after a hyperparameter change; (5) rejection of an unknown annotation value; (6) a partial schedule (only E1) where every analysis section still runs and reports `incomplete`; (7) the search switched off. Unit tests additionally check layer-wise learning-rate decay, the weight EMA and hyperparameter inheritance. Reports: `.build/sacr_bn/test_reports/`.
 
 **Not executed locally (first confirmed by your Kaggle smoke run):** downloading and loading the three official checkpoints and tokenizers, the official normalizer on Kaggle, CUDA execution with FP16/BF16 autocast and loss scaling (mixed-precision dtype handling was only emulated with CPU bfloat16), GPU memory and runtime, Captum on GPU and the Noto Sans Bengali download. No research metric has been produced; all SACR-BN results will come from your runs.

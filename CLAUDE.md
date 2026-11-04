@@ -26,7 +26,7 @@ python3 .build/test_notebook_integration.py   # CORA-BN full notebook smoke run 
 python3 .build/audit_workbook.py              # CORA-BN dataset audit -> .build/data_audit.json
 python3 .build/build_sacr_bn_notebook.py      # rebuild SACR-BN after editing .build/sacr_bn/*.py
 python3 .build/test_sacr_bn_models.py         # SACR-BN unit tests (~1 min)
-python3 .build/test_sacr_bn_notebook.py       # SACR-BN end-to-end: smoke, resume, 2-seed full mode, guards (~10 min)
+python3 .build/test_sacr_bn_notebook.py       # SACR-BN end-to-end: search, smoke, resume, 2-seed full mode, guards (~15 min)
 ```
 
 ## Rules
@@ -35,4 +35,5 @@ python3 .build/test_sacr_bn_notebook.py       # SACR-BN end-to-end: smoke, resum
 - Never change test labels based on model output; keep each project's fixed, persisted train/val/test split.
 - Keep the notebooks runnable on Kaggle (P100/T4 GPU, Python 3.10+). CORA-BN targets Transformers 4.x; SACR-BN is tested with Transformers 4.44–5.x and pandas 2–3. Don't replace Kaggle's PyTorch.
 - SACR-BN uses exactly three backbones (BanglaBERT, mBERT, multilingual DistilBERT); don't add others unless asked.
+- SACR-BN hyperparameters are chosen only on the validation partition (search runs never touch test); never tune on test scores.
 - Cloud sessions have no GPU; dependencies (CPU PyTorch + `requirements.txt`) are installed by `.claude/hooks/session-start.sh`.

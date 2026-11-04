@@ -1,11 +1,14 @@
 """End-to-end execution of every SACR-BN notebook code cell with TINY RANDOM local encoders (no downloads).
 
 Scenarios (all on the real CSV, CPU):
-  1. smoke mode, all 30 sections                     -> every experiment/ablation completes, all artifacts written
-  2. smoke mode again on the same output folder      -> resume: every completed run is verified and skipped
-  3. full mode, 2 seeds x 2 epochs, all experiments  -> multi-seed aggregation, early stopping path, bootstrap CIs
-  4. full mode with one changed hyperparameter        -> refuses to overwrite completed runs (fingerprint mismatch)
+  1. smoke mode, all 30 sections                     -> validation-only search (frozen, no test outputs), every
+                                                        experiment/ablation completes, all artifacts written
+  2. smoke mode again on the same output folder      -> resume: completed runs verified and skipped, no new search
+  3. full mode, 2 seeds x 2 epochs, all experiments  -> search + multi-seed aggregation, early stopping, bootstrap CIs
+  4. full mode with one changed hyperparameter        -> refuses to reuse runs/selections (fingerprint mismatch)
   5. corrupted label value in a copy of the CSV       -> Section 5 rejects unknown annotations
+  6. partial schedule (only E1)                       -> every analysis section still runs and reports "incomplete"
+  7. search switched off                              -> defaults used; S1 still takes the other BCE variant
 Outputs are stamped SOFTWARE_TEST_ONLY and are never research results. Usage: python3 .build/test_sacr_bn_notebook.py
 """
 import json
@@ -49,6 +52,20 @@ def main() -> None:
     assert "FAIL" not in summary["checklist"], summary
     statuses = {m["run"]: m["status"] for m in ns["RUN_MANIFESTS"].values()}
     assert len(statuses) == 12 and set(statuses.values()) == {"completed"}, statuses
+    selections = ns["load_selections"]()
+    assert sorted(selections) == ["E1", "E2", "E3", "E4", "E5", "E6"], sorted(selections)
+    assert all(len(v["candidates"]) == 2 and not v["test_partition_used"] for v in selections.values())
+    for entry in selections.values():
+        for cand in entry["candidates"]:
+            search_metrics = json.loads((results / "metrics" / f"{cand['run']}_metrics.json").read_text())
+            assert search_metrics["test_evaluated"] is False and "test" not in search_metrics, cand["run"]
+            assert not (results / "predictions" / f"{cand['run']}_test.csv").exists(), cand["run"]
+    e6_hp = selections["E6"]["hyperparameters"]
+    s1_manifest = json.loads((results / "logs/runs/S1_seed42/run_manifest.json").read_text())
+    a3_manifest = json.loads((results / "logs/runs/A3_seed42/run_manifest.json").read_text())
+    assert a3_manifest["hyperparameters"] == e6_hp and s1_manifest["hyperparameters"]["loss_type"] != e6_hp["loss_type"]
+    assert all(json.loads((results / f"logs/runs/{r}/run_manifest.json").read_text())["started_at_utc"] >= selections[ns["hyperparameter_root"](r.split("_")[0])]["frozen_at_utc"]
+               for r in statuses), "a final run started before its hyperparameters were frozen"
     expected = ["experiment_summary.csv", "experiment_summary.json", "README_results.md", "NOT_RESEARCH_RESULTS.txt",
                 "splits/dataset_split_manifest.csv", "splits/train_indices.csv", "splits/val_indices.csv", "splits/test_indices.csv",
                 "splits/split_statistics.csv", "splits/split_integrity_report.json", "data_audit/data_quality_report.csv",
@@ -56,12 +73,14 @@ def main() -> None:
                 "configs/E6_seed42_thresholds.json", "metrics/E6_seed42_metrics.json", "predictions/E6_seed42_test.csv",
                 "logs/runs/E6_seed42/run_manifest.json", "logs/runs/E6_seed42/history.csv", "logs/integrity_checklist.csv",
                 "checkpoints/E6_seed42/model_state.pt", "checkpoints/E3_seed42/model_state.pt",
+                "configs/selected_hyperparameters.json", "configs/hyperparameter_search_results.csv",
+                "metrics/hyperparameter_search_validation_results.csv",
                 "explainability/integrated_gradients_examples.html", "explainability/integrated_gradients_token_attributions.csv",
                 "explainability/sarcasm_gate_activation_summary.csv", "ablations/ablation_results.csv",
                 "statistics/paired_cluster_bootstrap_macro_f1.csv", "environment/environment.json"]
     expected += [f"paper_tables/{t}.{ext}" for t in ["table_I_dataset_statistics", "table_II_model_comparison", "table_III_per_label",
                                                       "table_IV_ablations", "table_V_sarcasm_conditioned_hate_speech",
-                                                      "table_VI_computational_cost"] for ext in ("csv", "tex")]
+                                                      "table_VI_computational_cost", "table_VII_hyperparameter_search"] for ext in ("csv", "tex")]
     figures = ["fig00_architecture_diagram", "fig01_label_distribution", "fig02_category_distribution", "fig03_label_cooccurrence",
                "fig04_label_correlation", "fig05_text_length_distribution", "fig06_label_cardinality", "fig07_token_length_distribution",
                "fig08_training_loss_curves", "fig09_validation_loss_curves", "fig10_validation_macro_f1_curves", "fig11_model_comparison",
@@ -85,6 +104,7 @@ def main() -> None:
     assert r"\toprule" in tex and "SOFTWARE" in tex
     first_manifest = json.loads((results / "logs/runs/E6_seed42/run_manifest.json").read_text())
     report["scenarios"]["1_smoke"] = {"status": "passed", "seconds": round(ns["_elapsed_seconds"], 1), "runs": len(statuses),
+                                      "search_runs": sum(len(v["candidates"]) for v in selections.values()),
                                       "figures": summary["figures"], "paper_tables": summary["paper_tables"],
                                       "checklist": summary["checklist"], "zip_entries": len(names)}
 
@@ -93,7 +113,8 @@ def main() -> None:
     log_text = (WORK / "log_2_resume.txt").read_text()
     import re
     skipped = set(re.findall(r"\[skip\] (\S+?):", log_text))
-    assert len(skipped) == 12 and "[train]" not in log_text, f"resume should skip all 12 completed runs, skipped {sorted(skipped)}"
+    assert len(skipped) == 12 and "[train]" not in log_text and "[search]" not in log_text, \
+        f"resume should skip all 12 completed runs without searching again, skipped {sorted(skipped)}"
     second_manifest = json.loads((results / "logs/runs/E6_seed42/run_manifest.json").read_text())
     assert first_manifest["started_at_utc"] == second_manifest["started_at_utc"], "completed run must not be retrained"
     report["scenarios"]["2_resume"] = {"status": "passed", "skipped_runs": 12, "seconds": round(ns2["_elapsed_seconds"], 1)}
@@ -101,7 +122,7 @@ def main() -> None:
     # 3. full mode, two seeds, two epochs
     full_root = WORK / "outputs" / "full" / "SACR_BN"
     full = dict(RUN_MODE="full", SEEDS=[42, 52], EPOCHS=2, EARLY_STOPPING_PATIENCE=1, BATCH_SIZE=16, BOOTSTRAP_ITERATIONS=300,
-                IG_N_STEPS=16, IG_EXAMPLES_PER_LABEL=2)
+                IG_N_STEPS=16, IG_EXAMPLES_PER_LABEL=2, SEARCH_SPACE={"encoder_learning_rate": [3e-5], "loss_type": ["weighted_bce", "bce"]})
     ns3 = T.run_notebook(T.test_overrides(full_root, models, **full), WORK / "log_3_full.txt")
     summary3 = ns3["FINAL_SUMMARY"]
     assert ns3["RESULTS_DIR"] == full_root.resolve()
@@ -145,6 +166,16 @@ def main() -> None:
     assert (ns6["TABLE3"]["Macro-F1"] == "incomplete").all() and ns6["TABLE1"].set_index("ID").loc["E1", "Macro-F1"] != "incomplete"
     assert not ns6["EXPLANATIONS"], "explainability must be skipped without an E6 checkpoint"
     report["scenarios"]["6_partial_schedule"] = {"status": "passed", "checklist": summary6["checklist"], "seconds": round(ns6["_elapsed_seconds"], 1)}
+
+    # 7. search switched off: defaults are used, S1 still takes the other BCE variant
+    ns7 = T.run_notebook(T.test_overrides(WORK / "outputs" / "nosearch" / "SACR_BN", models, RUN_MODE="smoke", RUN_HYPERPARAMETER_SEARCH=False,
+                                          EXPERIMENTS_TO_RUN=["E6", "S1"]), WORK / "log_7_nosearch.txt")
+    summary7 = ns7["FINAL_SUMMARY"]
+    assert summary7["completed_entries"] >= 2 and "FAIL" not in summary7["checklist"], summary7
+    assert not ns7["load_selections"]() and "[search]" not in (WORK / "log_7_nosearch.txt").read_text()
+    hp7 = {m["experiment"]: m["hyperparameters"] for m in ns7["RUN_MANIFESTS"].values()}
+    assert hp7["E6"]["loss_type"] == ns7["LOSS_TYPE"] and hp7["S1"]["loss_type"] == ns7["alternative_loss"](ns7["LOSS_TYPE"])
+    report["scenarios"]["7_search_disabled"] = {"status": "passed", "seconds": round(ns7["_elapsed_seconds"], 1)}
 
     report.update({"status": "passed", "total_seconds": round(time.perf_counter() - started, 1),
                    "environment": {k: ns["ENVIRONMENT_INFO"]["packages"].get(k) for k in

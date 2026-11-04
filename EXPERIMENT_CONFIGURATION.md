@@ -2,7 +2,7 @@
 
 *SACR-BN: Sarcasm-Aware Conditional Label-Relation Learning for Multi-Task Bangla Meme Text Classification* — ECCE 2027 (CUET), track Artificial Intelligence and Data Science (NLP).
 
-This document fixes the protocol implemented in `SACR_BN_Complete_Kaggle_Experiment.ipynb`. All defaults live in the notebook's Section 3; the values below are those defaults. Dataset facts were measured on the supplied `bengali_meme_dataset.csv` (SHA-256 `aef7777908566cbefadf011260fcff619d92d5e5b3d5258b167d5aa0d69f4d66`). **No model results are reported here**: none have been produced yet.
+This document fixes the protocol implemented in `SACR_BN_Complete_Kaggle_Experiment.ipynb` (pipeline version `sacr-bn-1.1`: adds a validation-only hyperparameter search, layer-wise learning-rate decay, weight averaging and a 10-epoch budget to version 1.0). All defaults live in the notebook's Section 3; the values below are those defaults. Dataset facts were measured on the supplied `bengali_meme_dataset.csv` (SHA-256 `aef7777908566cbefadf011260fcff619d92d5e5b3d5258b167d5aa0d69f4d66`). **No model results are reported here**: none have been produced yet.
 
 ## 1. Research question and hypothesis
 
@@ -80,25 +80,29 @@ $\mathcal{L}=\frac{1}{5}\sum_k\ell_k+\lambda_{\text{cat}}\,\mathrm{CE}(\text{cat
 
 | `LOSS_TYPE` | $\ell_k$ |
 |---|---|
-| `weighted_bce` (**main, predeclared for all comparable experiments**) | `BCEWithLogitsLoss(pos_weight)`, $w_k=\min(\mathrm{neg}_k/\mathrm{pos}_k, 20)$ from the **training partition only** |
-| `bce` | `BCEWithLogitsLoss` (used by the supplementary study S1) |
+| `weighted_bce` | `BCEWithLogitsLoss(pos_weight)`, $w_k=\min(\mathrm{neg}_k/\mathrm{pos}_k, 20)$ from the **training partition only** |
+| `bce` | `BCEWithLogitsLoss` |
 | `asymmetric` (optional) | ASL, $\gamma_-=4$, $\gamma_+=0$, clip 0.05 |
 
-Training-partition weights: sarcasm 0.2815, funny 0.4224, vulgar 3.3802, violent 13.4476, hate speech 1.5556 (cap not reached). Weights below 1 down-weight the majority-positive labels. Whether weighting helps is measured by S1 vs E6, not assumed.
+The loss is one of the two searched hyperparameters (§8): each of E1–E6 uses whichever of `weighted_bce` / `bce` scored higher on validation; `weighted_bce` is the default if the search is switched off. Training-partition weights: sarcasm 0.2815, funny 0.4224, vulgar 3.3802, violent 13.4476, hate speech 1.5556 (cap not reached). Weights below 1 down-weight the majority-positive labels. S1 retrains E6 with the other BCE variant, so the effect of weighting is measured, not assumed.
 
-## 8. Hyperparameters (initial, untuned)
+## 8. Hyperparameters and validation-only search
 
 | Setting | Value |
 |---|---|
-| Seeds | 42, 52, 62 (split seed 42; reference seed 42 for single-model analyses, fixed in advance) |
+| Seeds | 42, 52, 62 (split seed 42; reference and search seed 42, fixed in advance) |
 | Max length / dynamic padding | 128 tokens, right padding |
 | Batch / accumulation / effective batch | 8 / 2 / 16 (evaluation batch 32) |
-| Epochs / early stopping | ≤ 5 / patience 2 on validation macro-F1 at threshold 0.5 (strict improvement; ties keep the earlier epoch) |
-| Optimizer | AdamW (β = 0.9, 0.999; ε = 1e-8), encoder LR 2e-5, new-module LR 1e-4, weight decay 0.01 (none for biases/LayerNorm) |
+| Epochs / early stopping | ≤ 10 / patience 3 on validation macro-F1 at threshold 0.5 (strict improvement; ties keep the earlier epoch) |
+| Optimizer | AdamW (β = 0.9, 0.999; ε = 1e-8), encoder LR **searched**, new-module LR 1e-4, weight decay 0.01 (none for biases/LayerNorm) |
+| Layer-wise LR decay | encoder block $l$ of $L$ uses $\eta\,0.95^{L-l}$, embeddings $\eta\,0.95^{L}$ (all runs) |
+| Weight averaging | EMA of all trainable weights, decay 0.995 (warm-up $\min(0.995,\frac{1+t}{10+t})$); every evaluation, checkpoint and explanation uses the averaged weights (all runs) |
 | Schedule | linear warm-up over 10% of planned optimizer steps, then linear decay to 0 |
 | Regularisation | dropout 0.1, gradient-norm clipping 1.0 |
 | Precision | CUDA autocast: BF16 on Ampere+, otherwise FP16 with dynamic loss scaling |
 | Relation attention heads | 4 |
+
+**Search protocol.** For each of E1–E6 separately, every candidate of the grid *encoder learning rate* ∈ {2e-5, 3e-5, 5e-5} × *loss* ∈ {weighted BCE, BCE} (6 candidates) is trained once with seed 42 under the budget above. Selection: highest validation macro-F1 at threshold 0.5 of the best epoch; ties → higher validation micro-F1 → earlier candidate. Search runs stop after the validation evaluation and never load or predict the test partition. The selection is frozen in `configs/selected_hyperparameters.json` (with all candidates' validation scores) before any final run of that experiment; the final runs for seeds 42, 52, 62 then use it unchanged. Baselines and SACR-BN models receive the identical grid. A1–A5 and S1 reuse E6's frozen selection (they are not re-tuned), so each ablation differs from E6 only in the removed component; A0 = E3 keeps E3's own selection. A complete schedule is 36 search runs + 36 final runs. Selecting among several candidates makes the *validation* scores of the winners optimistic; the reported test scores are unaffected because the test partition plays no part in any choice.
 
 ## 9. Experiments
 
@@ -110,7 +114,7 @@ Training-partition weights: sarcasm 0.2815, funny 0.4224, vulgar 3.3802, violent
 | E4 | mBERT | full SACR-BN |
 | E5 | multilingual DistilBERT | full SACR-BN |
 | **E6** | **BanglaBERT** | **full SACR-BN (primary)** |
-| S1 | BanglaBERT | full SACR-BN trained with unweighted BCE (loss-weighting study) |
+| S1 | BanglaBERT | full SACR-BN with E6's selected settings but the other BCE variant (loss-weighting study) |
 
 ### Ablations (BanglaBERT)
 
@@ -124,11 +128,11 @@ Training-partition weights: sarcasm 0.2815, funny 0.4224, vulgar 3.3802, violent
 | A5 | ✓ | ✓ | ✓ | – | objective: − category task |
 | A6 (= E6) | ✓ | ✓ | ✓ | ✓ | complete model |
 
-A disabled component is not constructed (no parameters, no loss). A0/A6 reuse the E3/E6 runs, whose configuration fingerprints are identical. Unique fine-tuning runs: 12 configurations × 3 seeds = 36.
+A disabled component is not constructed (no parameters, no loss). A0/A6 reuse the E3/E6 runs, whose configuration fingerprints are identical. Fine-tuning runs: 36 validation-only search runs (E1–E6 × 6 candidates, seed 42) plus 12 configurations × 3 seeds = 36 final runs.
 
 ## 10. Evaluation
 
-* **Separation:** training data → fitting and class weights; validation → checkpoint selection (macro-F1 at 0.5) and optional per-label thresholds; test → one evaluation per frozen run after thresholds are saved. Training cells print validation numbers only.
+* **Separation:** training data → fitting and class weights; validation → hyperparameter search, checkpoint selection (macro-F1 at 0.5) and optional per-label thresholds; test → one evaluation per frozen run after hyperparameters and thresholds are saved. Training cells print validation numbers only.
 * **Primary metric:** macro-F1 over the five labels at threshold 0.5.
 * **Per label:** accuracy, precision, recall, F1, specificity, positive/negative support, confusion counts, ROC-AUC (when both classes exist), average precision.
 * **Aggregate:** macro/micro/weighted F1, sample-wise F1 (a meme with no true and no predicted labels scores 1), exact-match accuracy, Hamming loss, mean label accuracy, macro precision/recall, macro AUC/AP. Undefined precision/recall/F1 are 0 (scikit-learn `zero_division=0`); in-notebook metrics are cross-checked against scikit-learn.
@@ -147,9 +151,9 @@ A disabled component is not constructed (no parameters, no loss). A0/A6 reuse th
 
 ## 12. Reproducibility and integrity
 
-* Every run stores a manifest with a configuration fingerprint (dataset hash, split hash, backbone + revision, flags, loss, hyperparameters, seed, mode), the environment, timings, parameter counts and artifact paths. Completed runs are skipped only when the fingerprint matches; a mismatch stops execution instead of overwriting results.
+* Every run (search or final) stores a manifest with a configuration fingerprint (dataset hash, split hash, backbone + revision, flags, loss, hyperparameters, seed, stage, mode), the environment, timings, parameter counts and artifact paths; frozen selections store a fingerprint of their candidate set. Completed runs and selections are reused only when the fingerprint matches; a mismatch stops execution instead of overwriting results.
 * Seeds for Python, NumPy and PyTorch; cuDNN determinism. GPU atomics (e.g. embedding gradients) can still cause tiny run-to-run differences.
-* Labels are never modified; failed or missing runs are reported as incomplete; the final checklist re-verifies the dataset hash, label identity, split leakage, threshold freezing, validation-only selection and identical test sets.
+* Labels are never modified; failed or missing runs are reported as incomplete; the final checklist re-verifies the dataset hash, label identity, split leakage, threshold freezing, validation-only checkpoint and hyperparameter selection (search runs without test outputs, selections frozen before final runs) and identical test sets.
 * Smoke-mode and software-test outputs are stamped and kept in separate folders.
 
 ## 13. Known limitations
