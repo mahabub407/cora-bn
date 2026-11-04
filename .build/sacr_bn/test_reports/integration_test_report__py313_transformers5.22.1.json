@@ -1,0 +1,67 @@
+{
+  "scope": "software integration test with tiny RANDOM local encoders (ELECTRA/BERT/DistilBERT families); no pretrained weights, no research results",
+  "scenarios": {
+    "1_smoke": {
+      "status": "passed",
+      "seconds": 62.1,
+      "runs": 12,
+      "figures": 32,
+      "paper_tables": 7,
+      "checklist": {
+        "PASS": 12,
+        "INFO": 1
+      },
+      "zip_entries": 220
+    },
+    "2_resume": {
+      "status": "passed",
+      "skipped_runs": 12,
+      "seconds": 52.0
+    },
+    "3_full_two_seeds": {
+      "status": "passed",
+      "seconds": 442.3,
+      "entries": 28,
+      "checklist": {
+        "PASS": 12,
+        "INFO": 1
+      },
+      "bootstrap_comparisons": 12,
+      "a6_minus_a0_observed": 0.1639701406367924,
+      "identical_run_ci": [
+        0.0,
+        0.0
+      ]
+    },
+    "4_config_mismatch_protection": {
+      "status": "passed",
+      "error": "RuntimeError: Run E1_seed42 was already completed with a different configuration (fingerprint bb85f5bc3212ff160f76 vs 5fff7c4f7bec89f71ef1). Completed results are never overw"
+    },
+    "5_unknown_label_rejected": {
+      "status": "passed",
+      "error": "ValueError: Unknown annotation values (only 'Yes'/'No' are accepted):"
+    },
+    "6_partial_schedule": {
+      "status": "passed",
+      "checklist": {
+        "PASS": 10,
+        "INCOMPLETE": 2,
+        "INFO": 1
+      },
+      "seconds": 28.5
+    }
+  },
+  "status": "passed",
+  "total_seconds": 614.3,
+  "environment": {
+    "torch": "2.9.1",
+    "transformers": "5.22.1",
+    "pandas": "3.0.5",
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "matplotlib": "3.11.2",
+    "captum": "0.9.0",
+    "python": "3.13.18",
+    "device": "cpu"
+  }
+}

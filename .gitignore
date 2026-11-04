@@ -18,3 +18,8 @@ CORA_BN_Results_*.zip
 
 # OS
 .DS_Store
+
+# SACR-BN local outputs (the notebook writes these when run outside Kaggle)
+SACR_BN/
+SACR_BN_SMOKE_DIAGNOSTICS/
+SACR_BN*_results.zip

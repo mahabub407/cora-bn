@@ -1,15 +1,29 @@
-# Keep Kaggle's existing compatible PyTorch/CUDA installation.
-# For a local environment, separately install an appropriate torch>=2.3,<3 build.
+# Python dependencies for the two Kaggle notebooks in this repository:
+#   CORA_BN_Complete_Research_Kaggle.ipynb and SACR_BN_Complete_Kaggle_Experiment.ipynb
+# Keep Kaggle's existing compatible PyTorch/CUDA installation (neither notebook installs or replaces torch).
+# For a local environment, separately install an appropriate torch>=2.3,<3 build (CPU wheels suffice for the tests).
+# The SACR-BN notebook itself only needs: transformers>=4.38 (4.x or 5.x), pandas>=1.5, numpy>=1.23,
+# scikit-learn>=1.2, matplotlib>=3.6, seaborn>=0.12, tqdm, the official normalizer and (optionally) captum.
+
+# ---- used by both notebooks ----
 transformers>=4.44,<5
-accelerate>=0.34,<2
 pandas>=2.0,<3
 numpy>=1.24,<3
 scikit-learn>=1.3,<2
-scipy>=1.10,<2
 matplotlib>=3.7,<4
 seaborn>=0.12,<1
-openpyxl>=3.1,<4
 tqdm>=4.65,<5
-nbformat>=5.9,<6
 packaging>=23
+# Official BanglaBERT normalizer (csebuetnlp), pinned commit; it pins emoji==1.4.2 and ftfy==6.0.3
 git+https://github.com/csebuetnlp/normalizer@d405944dde5ceeacb7c2fd3245ae2a9dea5f35c9
+
+# ---- SACR-BN only ----
+captum>=0.6,<1            # Integrated Gradients (optional: the notebook falls back to its own IG implementation)
+
+# ---- CORA-BN only ----
+accelerate>=0.34,<2
+scipy>=1.10,<2
+openpyxl>=3.1,<4
+
+# ---- notebook builders and tests (not needed on Kaggle) ----
+nbformat>=5.9,<6
