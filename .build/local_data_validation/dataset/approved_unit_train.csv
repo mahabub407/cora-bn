@@ -1,2 +1,0 @@
-original_row_id,source_original_row_id,question,options,label,category,explanation,rationale_eligible,rationale_filter_reason,question_key,group_id,split,correct_answer,modification_type,option_A,option_B,option_C,option_D
-unit-xbn-000002-000002,xbn-000002,ভিজে যায় এর সময় মানুষ সাধারণত কী করে?,"[""সিনেমা দেখে"", ""বই পড়ে"", ""ঘুমিয়ে পড়ে"", ""কাপড় বদলায়""]",3,Causal,,False,revision_has_no_reviewed_rationale,ভিজে যায় এর সময় মানুষ সাধারণত কী করে?,qg-000000,train,কাপড় বদলায়,reviewed_hard_distractors,সিনেমা দেখে,বই পড়ে,ঘুমিয়ে পড়ে,কাপড় বদলায়
