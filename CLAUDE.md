@@ -27,4 +27,4 @@ python3 .build/audit_workbook.py              # dataset audit -> .build/data_aud
 - Synthetic/smoke results are code checks only — never report them as research results.
 - Never change test labels based on model output; keep the fixed train/val/test split.
 - Keep the notebook runnable on Kaggle (P100/T4 GPU, Python 3.10+, Transformers 4.x). Don't replace Kaggle's PyTorch.
-- Cloud sessions have no GPU; dependencies are installed by `.claude/hooks/session-start.sh`: CPU-only PyTorch from download.pytorch.org, or, if that host is blocked, the larger CUDA-enabled PyTorch from PyPI (runs on CPU), then `requirements.txt`. Its last output line names the PyTorch source.
+- Cloud sessions have no GPU; dependencies are installed by `.claude/hooks/session-start.sh`: CPU-only PyTorch from download.pytorch.org, or, if that host is blocked, the CUDA-enabled PyTorch from PyPI (runs on CPU; ~5 GB, ~15 min), then `requirements.txt`. Its last output line names the PyTorch source.

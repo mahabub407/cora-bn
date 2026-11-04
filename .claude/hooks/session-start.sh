@@ -16,7 +16,8 @@ TORCH_CPU_INDEX="https://download.pytorch.org/whl/cpu"
 # 1. Try the small CPU-only wheel from download.pytorch.org.
 # 2. If that fails (in some sessions the egress proxy answers 403 for that host while
 #    pypi.org works), fall back to PyPI: the CUDA-enabled wheel plus nvidia-* packages.
-#    That is a few GB and takes several minutes, but it runs fine on CPU-only machines.
+#    That is ~5 GB installed and took ~14 min in one cloud session (hence the 1800 s
+#    hook timeout in .claude/settings.json), but it runs fine on CPU-only machines.
 #    --no-cache-dir avoids keeping a second multi-GB copy of those wheels in ~/.cache/pip.
 if python3 -c "import torch" >/dev/null 2>&1; then
   torch_source="already installed"
