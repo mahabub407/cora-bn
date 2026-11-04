@@ -10,6 +10,7 @@ Research code for CORA-BN (Counterfactual Option-Robust and Rationale-Aware lear
   - `build_notebook.py` — assembles the notebook from those files.
   - `test_models.py` — fast synthetic model tests (tiny random encoders).
   - `test_notebook_integration.py` — runs every notebook code cell end to end in smoke mode with tiny random encoders (no downloads).
+  - `test_review_gates.py` — data-pipeline-only checks that unsafe human-review CSVs are rejected.
   - `audit_workbook.py` — structural audit of the dataset.
 - `data/Thesis Final Dataset-EXL.xlsx` — the dataset (sheet `gsheet`). Never modify labels.
 
@@ -19,6 +20,7 @@ Research code for CORA-BN (Counterfactual Option-Robust and Rationale-Aware lear
 python3 .build/build_notebook.py              # rebuild the notebook after editing .build/*.py
 python3 .build/test_models.py                 # quick synthetic tests
 python3 .build/test_notebook_integration.py   # full notebook smoke run (slower)
+python3 .build/test_review_gates.py           # review-CSV gate checks (no training)
 python3 .build/audit_workbook.py              # dataset audit -> .build/data_audit.json
 ```
 

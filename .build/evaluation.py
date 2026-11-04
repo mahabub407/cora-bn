@@ -27,6 +27,19 @@ def inference_frame(frame):
     return result
 
 
+def answer_identity_classes(options):
+    """Map each option position to the first position holding the same cleaned text.
+
+    The supplied workbook contains MCQs whose correct answer text also appears as a
+    "distractor" in another position. A model receives identical inputs for those
+    positions, so their scores tie and argmax resolves the tie by position. Robustness
+    and hard-negative diagnostics therefore treat identical texts as one answer identity.
+    Dataset labels are never changed.
+    """
+    texts = [clean_text(option) for option in options]
+    return [texts.index(text) for text in texts]
+
+
 def position_and_category_metrics(labels, probabilities, categories):
     labels = np.asarray(labels, dtype=int)
     probabilities = np.asarray(probabilities, dtype=float)
@@ -79,13 +92,21 @@ def prediction_table(frame, output, record):
         result[f"probability_{letter}"] = probabilities[:, i]
         result[f"logit_{letter}"] = logits[:, i]
     result["correct"] = result["predicted_label"].to_numpy() == labels
+    rows = np.arange(len(labels))
+    identities = np.asarray([answer_identity_classes(options) for options in result["options"]], dtype=int).reshape(-1, 4)
+    same_as_answer = identities == identities[rows, labels][:, None]
+    # Positional correctness follows the dataset label; this column additionally accepts
+    # a tied position whose text is identical to the labelled answer.
+    result["answer_text_correct"] = same_as_answer[rows, result["predicted_label"].to_numpy(int)]
+    result["repeated_correct_text"] = same_as_answer.sum(1) > 1
     result["confidence"] = probabilities.max(1)
-    positive = logits[np.arange(len(labels)), labels]
-    wrong_logits = logits.copy()
-    wrong_logits[np.arange(len(labels)), labels] = -np.inf
+    positive = logits[rows, labels]
+    # Hardest negative = highest-scoring option whose text differs from the labelled answer.
+    wrong_logits = np.where(same_as_answer, -np.inf, logits)
+    hardest = wrong_logits.max(1)
     result["correct_answer_logit"] = positive
-    result["hardest_negative_logit"] = wrong_logits.max(1)
-    result["hard_negative_margin"] = positive - wrong_logits.max(1)
+    result["hardest_negative_logit"] = np.where(np.isfinite(hardest), hardest, np.nan)
+    result["hard_negative_margin"] = positive - result["hardest_negative_logit"]
     result["low_margin"] = result["hard_negative_margin"] < float(CONFIG.get("low_margin_threshold", CONFIG.get("hard_negative_margin", 0.2)))
     result["high_confidence_error"] = (~result["correct"]) & (result["confidence"] >= float(CONFIG.get("high_confidence_threshold", 0.8)))
     result["options"] = result["options"].map(lambda choices: json.dumps(choices, ensure_ascii=False))
@@ -117,8 +138,13 @@ def option_permutation_evaluation(model, tokenizer, frame, record, original_outp
     if not len(selected):
         return {"permutation_status": "unavailable_no_rows"}
     original_logits = np.asarray(original_output["logits"])[indices]
-    original_predictions = original_logits.argmax(1)
-    labels = selected["label"].to_numpy(int)
+    rows = np.arange(len(selected))
+    # Answer identity = option text, so a tie between two identical texts is not
+    # counted as an order-sensitivity failure (see answer_identity_classes).
+    identities = np.asarray([answer_identity_classes(options) for options in selected["options"]], dtype=int).reshape(-1, 4)
+    original_predictions = identities[rows, original_logits.argmax(1)]
+    labels = identities[rows, selected["label"].to_numpy(int)]
+    position_labels = selected["label"].to_numpy(int)
     permutations = list(itertools.permutations(range(4)))
     limit = CONFIG.get("permutation_limit")
     if limit is not None:
@@ -131,11 +157,12 @@ def option_permutation_evaluation(model, tokenizer, frame, record, original_outp
         inverse = np.argsort(order)
         modified = selected.copy(deep=True)
         modified["options"] = modified["options"].map(lambda choices: [choices[i] for i in order])
-        modified["label"] = inverse[labels]
+        modified["label"] = inverse[position_labels]
         output = _predict_for_evaluation(model, tokenizer, modified, record)
         canonical_logits = np.asarray(output["logits"])[:, inverse]
-        # argmax in permuted coordinates, then map the selected index back to its original identity.
-        predicted_identity = order[np.asarray(output["logits"]).argmax(1)]
+        # argmax in permuted coordinates, map the index back to its original position,
+        # then to its answer-text identity.
+        predicted_identity = identities[rows, order[np.asarray(output["logits"]).argmax(1)]]
         canonical_predictions.append(predicted_identity)
         accuracy_by_order.append({"order": "".join(POSITION_LETTERS[order]),
                                   "accuracy": float((predicted_identity == labels).mean())})
@@ -145,6 +172,8 @@ def option_permutation_evaluation(model, tokenizer, frame, record, original_outp
     return {
         "permutation_status": "completed_all24" if len(permutations) == 24 else "completed_subset",
         "permutation_n_examples": len(selected), "permutation_n_orders": len(permutations),
+        "permutation_answer_identity": "option text; identical repeated texts share one identity",
+        "repeated_correct_text_questions": int(((identities == labels[:, None]).sum(1) > 1).sum()),
         "original_accuracy": float((original_predictions == labels).mean()),
         "mean_permutation_accuracy": float((matrix == labels[None, :]).mean()),
         "worst_order_accuracy": float(min(row["accuracy"] for row in accuracy_by_order)),
@@ -203,6 +232,8 @@ def evaluate_run(record, frame):
         predictions = prediction_table(frame, output, record)
         metrics = position_and_category_metrics(output["labels"], output["probabilities"], frame["category"])
         metrics["test_loss"] = float(output["loss"])
+        metrics["answer_text_accuracy"] = float(predictions["answer_text_correct"].mean())
+        metrics["n_repeated_correct_text"] = int(predictions["repeated_correct_text"].sum())
         rationale_count = max([int(row.get("rationale_eligible_examples", 0)) for row in record.get("history", [])] or [0])
         rationale_requested = bool(record["spec"].get("rationale", False))
         rationale_status = ("disabled" if not rationale_requested else "unavailable_no_eligible_training_rationales" if not rationale_count
@@ -672,6 +703,7 @@ def export_research_outputs(records, evaluated):
              "", "## Uncertainty and limitations", "", f"Multi-seed completion status: {statuses['multi_seed_status']}. Sample standard deviation uses ddof=1 and is unavailable for a single seed.",
              "Paired bootstrap intervals resample whole question groups jointly for both models. They describe test-question sampling uncertainty conditional on the fitted models. Seed-averaged intervals average matched seeds first and do not represent uncertainty over random initialization. Comparisons are exploratory and unadjusted for multiplicity.",
              "A/B/C/D are positions, not semantic classes. Position precision, recall, and F1 are supplemental diagnostics. Category-macro accuracy is reported only when all five categories occur in the evaluated subset.",
+             f"Evaluated test questions whose correct answer text is repeated in another position: {int(per_seed['n_repeated_correct_text'].max()) if 'n_repeated_correct_text' in per_seed else 'not computed'}. Their two identical candidates receive tied scores, so positional accuracy depends on argmax tie-breaking; `answer_text_accuracy` accepts either identical position, and permutation-robustness and hard-negative diagnostics treat identical texts as one answer. Labels were not changed.",
              "The dataset is small, recurrent explanations and answers may encode shortcuts, and detected duplicates do not exhaust semantic overlap. Human review is needed to establish rationale correctness and semantic counterfactual labels. Missing experiments remain explicitly incomplete. Results from smoke mode must not enter the paper.", ""]
     (OUT / "research_summary.md").write_text("\n".join(text), encoding="utf-8")
     display(main)

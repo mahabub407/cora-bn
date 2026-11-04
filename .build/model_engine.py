@@ -378,17 +378,24 @@ def memory_settings(hparams):
         free, total = torch.cuda.mem_get_info()
         memory = {"free_gib": free / 2**30, "total_gib": total / 2**30,
                   "device": torch.cuda.get_device_name()}
-        if free < 18 * 2**30:
+        # A base-size encoder with 4 questions x 4 options x 128 tokens, AdamW state and
+        # mixed precision fits comfortably on a 16 GB P100/T4. Reduce only on smaller
+        # free memory; actual OOM errors are additionally handled by train_experiment.
+        if free < 8 * 2**30:
             micro = min(micro, 2)
             gradient_checkpointing = True
-        if free < 10 * 2**30:
+        if free < 4 * 2**30:
             micro = 1
     return micro, max(1, math.ceil(target / micro)), gradient_checkpointing, memory
 
 
 def amp_settings(hparams):
     enabled = bool(DEVICE.type == "cuda" and hparams.get("use_mixed_precision", True))
-    dtype = torch.bfloat16 if enabled and torch.cuda.is_bf16_supported() else torch.float16
+    # Native bfloat16 needs compute capability >= 8 (Ampere+). torch.cuda.is_bf16_supported()
+    # also returns True for *emulated* bf16 on P100/T4, which is slow and unscaled, so check
+    # the capability directly and use float16 with gradient scaling on older GPUs.
+    native_bf16 = bool(enabled and torch.cuda.get_device_capability()[0] >= 8)
+    dtype = torch.bfloat16 if native_bf16 else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=enabled and dtype == torch.float16)
     return enabled, dtype, scaler
 
@@ -572,7 +579,8 @@ def _train_attempt(spec, train_frame, val_frame, seed, hparams, run_dir,
                   "hparams": hparams, "fingerprint": fingerprint, "split_id": SPLIT_ID,
                   "reload_max_abs_logit_difference": float(np.max(np.abs(before - after))),
                   "microbatch_size": micro, "gradient_accumulation_steps": accumulation,
-                  "gradient_checkpointing": checkpointing, "memory_info": memory_info}
+                  "gradient_checkpointing": checkpointing, "memory_info": memory_info,
+                  "training_precision": str(amp_dtype).removeprefix("torch.") if enabled else "float32"}
         result["retain_checkpoint"] = bool(CONFIG.get("save_checkpoints", True))
         atomic_json(run_dir / "completed.json", result)
         if not CONFIG.get("keep_resume_state", False):

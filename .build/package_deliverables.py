@@ -34,6 +34,8 @@ Notebook SHA-256: `{digest}`
 | Experiment integration | Four primary paths, three additional ablations, option-only diagnostic, 24 option permutations per model, test prediction export, inference demonstration and ZIP completed. |
 | Evaluation edge cases | Standard mode with no ablations, controlled A0/A4 aliases, grouped paired bootstrap and four-model disagreements passed. |
 | Exports | Nonempty CSV/LaTeX, 300-DPI PNG/vector PDF figures, manifests, summaries and ZIP verified. Representative charts visually inspected. |
+| Repeated-answer ties | Permutation robustness and hard-negative margins treat identical option texts as one answer identity; `answer_text_accuracy` is reported beside positional accuracy. Labels unchanged. |
+| Mixed-precision selection | bfloat16 only on compute capability >= 8; P100/T4 use float16 with gradient scaling (code path reviewed; no GPU available locally). |
 | Multi-seed table formatting | Focused writer checks passed for computed mean ± SD, actual best/tied means in bold, single-seed SD omission and integer parameter counts. |
 
 The maximum observed permutation logit difference in the architecture tests was approximately `1.19e-7`; baseline differences were zero for the tested tensors. This checks numerical equivariance, not reasoning performance. Both architectures share the property. Full-size pretrained behavior can differ numerically and is checked again by the notebook.
@@ -52,7 +54,7 @@ The maximum observed permutation logit difference in the architecture tests was 
 
 ## Test environment
 
-CPU on macOS; Python {integration['environment']['python'].split()[0]}. Versions observed in the temporary isolated test environment:
+CPU only ({integration['environment']['platform']}); Python {integration['environment']['python'].split()[0]}. Versions observed in the temporary isolated test environment:
 
 """
 report += "\n".join(f"- {key}: {value}" for key, value in integration["environment"]["versions"].items())

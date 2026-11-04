@@ -37,7 +37,7 @@ for key, group in ndf.groupby(['Question (Bangla)'] + option_columns):
     if group['Correct Option'].nunique() > 1:
         answer_conflicts_same_input.append({'excel_rows': [int(i)+2 for i in group.index], 'correct_options': group['Correct Option'].tolist()})
 audit = {
-    'source_path': str(source),
+    'source_path': str(source.relative_to(ROOT)),
     'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
     'workbook_sheets': xls.sheet_names,
     'inspected_sheet': 'gsheet',
@@ -63,9 +63,6 @@ audit = {
     'duplicate_option_details': duplicate_options,
     'normalized_question_character_length': q.str.len().describe().to_dict(),
     'example_rows': df.head(3).to_dict(orient='records'),
-    'requested_tac_required_columns': ['Sentence', 'Sentiment', 'Story with Violence', 'Story without Violence'],
-    'requested_tac_missing_columns': [c for c in ['Sentence', 'Sentiment', 'Story with Violence', 'Story without Violence'] if c not in df],
-    'task_compatibility': 'This is a Bangla commonsense multiple-choice question-answering dataset. It does not contain racism/body-shaming labels or harsh/neutral narrative columns required by the supplied TAC-Bangla specification.',
     'audit_notes': [
         'Only the user-supplied workbook was inspected. No external dataset was searched or substituted.',
         'Source workbook was not modified.',

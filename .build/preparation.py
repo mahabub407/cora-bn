@@ -115,7 +115,21 @@ ENVIRONMENT = {"python": sys.version, "platform": platform.platform(), "versions
 if DEVICE.type == "cuda":
     ENVIRONMENT["gpu"] = torch.cuda.get_device_name(0)
     ENVIRONMENT["gpu_memory_gib"] = torch.cuda.get_device_properties(0).total_memory / 2**30
-    print("GPU:", ENVIRONMENT["gpu"], "Memory GiB:", round(ENVIRONMENT["gpu_memory_gib"], 2))
+    capability = torch.cuda.get_device_capability(0)
+    ENVIRONMENT["gpu_compute_capability"] = f"{capability[0]}.{capability[1]}"
+    ENVIRONMENT["mixed_precision_dtype"] = ("bfloat16" if capability[0] >= 8 else "float16 with gradient scaling") \
+        if CONFIG["use_mixed_precision"] else "disabled"
+    try:
+        # Some PyTorch builds omit kernels for older GPUs (e.g. P100, sm_60). Fail early and clearly.
+        probe = torch.ones(8, 8, device=DEVICE)
+        float((probe @ probe).sum())
+        del probe
+    except RuntimeError as error:
+        raise RuntimeError(f"The installed PyTorch {torch.__version__} cannot run kernels on {ENVIRONMENT['gpu']} "
+                           f"(compute capability {ENVIRONMENT['gpu_compute_capability']}; built for {torch.cuda.get_arch_list()}). "
+                           "Select another Kaggle GPU type (e.g. T4) or an environment whose PyTorch supports this GPU.") from error
+    print("GPU:", ENVIRONMENT["gpu"], "Memory GiB:", round(ENVIRONMENT["gpu_memory_gib"], 2),
+          "Compute capability:", ENVIRONMENT["gpu_compute_capability"], "Mixed precision:", ENVIRONMENT["mixed_precision_dtype"])
 else:
     print("CUDA unavailable: CPU supported for tests; full pretrained experiments may be very slow.")
 print("Run mode:", CONFIG["run_mode"], "Output:", OUT)

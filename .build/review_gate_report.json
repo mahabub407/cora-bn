@@ -1,0 +1,14 @@
+{
+  "status": "passed",
+  "tests": {
+    "missing_annotations_remain_runnable": true,
+    "approved_revision_inherits_source_split": true,
+    "approval_requires_both_decision_and_status": true,
+    "split_column_cannot_redirect_test_source": true,
+    "unknown_source_rejected": true,
+    "invalid_correct_option_rejected": true,
+    "repeated_choices_rejected": true,
+    "test_question_copied_into_train_revision_rejected": true
+  },
+  "scope": "data pipeline only, real workbook, synthetic review CSVs"
+}

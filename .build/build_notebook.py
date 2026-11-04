@@ -71,7 +71,9 @@ Eligible explanations use the same encoder and a temperature-scaled cosine class
     "Reusable training engine with validation selection and interruption recovery": """AdamW, linear warm-up/decay, CUDA mixed precision where supported, gradient clipping and weighted accumulation are shared across configurations. A final partial accumulation window is normalized by its actual example count. Rationale gradients are normalized by eligible examples. Validation accuracy selects the best epoch; validation QA loss breaks ties. Models train sequentially and release GPU state before the next load.""",
     "Offline architecture and loss tests using tiny random selected-family encoders": """These tests use small random ELECTRA, BERT and DistilBERT configurations to validate software behavior without downloading pretrained weights. They test input/output shapes, masks, cross-entropy, ranking gradients, rationale eligibility, permutation remapping/equivariance and save/reload equality. They are never included in research performance tables. The later smoke training mode still loads the three specified pretrained backbones.""",
     "Locked-test evaluation and prediction records": """Phase D: define evaluation helpers before executing experiments. Metrics include MCQ accuracy, five-category macro accuracy, QA cross-entropy, position precision/recall/F1, parameter count, timing and memory. Prediction exports retain source IDs, category, question, options, labels, all probabilities and hardest-negative margins. No function below selects a model using test results.""",
-    "Option-permutation robustness": """All 24 orders are evaluated by default. Labels and predicted answer identities are mapped correctly between canonical and permuted positions. Reports include mean/worst-order accuracy, consistency, all-orders-correct rate and maximum canonical logit change. A configured partial set is explicitly labelled as such. Tied candidate scores may change argmax identity even when logits are equivariant.""",
+    "Option-permutation robustness": """All 24 orders are evaluated by default. Labels and predicted answer identities are mapped correctly between canonical and permuted positions. Reports include mean/worst-order accuracy, consistency, all-orders-correct rate and maximum canonical logit change. A configured partial set is explicitly labelled as such. Tied candidate scores may change argmax identity even when logits are equivariant.
+
+Answer identity is the option *text*. The workbook has MCQs whose correct answer text is repeated in a second position; both positions receive identical inputs and tied scores, so position-based identity would measure argmax tie-breaking rather than order sensitivity. Those identical texts share one identity here, and hard-negative margins use the best-scoring option with *different* text. `answer_text_accuracy` is reported beside positional accuracy. Labels are never changed.""",
     "Human-reviewed semantic modifications and hard distractors": """Level 1 uses original held-out distractors and reports margins and confident errors. Level 2 uses approved revised examples matched to original test sources. Multiple revisions are also averaged within each source to avoid overweighting heavily edited questions. Missing reviewed examples produce explicit unavailable status, never invented benchmark values.""",
     "Shortcut diagnostics using training statistics only": """Majority-position predictions use training labels, the random-choice reference is analytically 25%, and empirical random predictions use a fixed seed. Common/rare/unseen answer buckets use a threshold derived only from training answer frequencies. The option-only learned probe reuses BanglaBERT and the baseline head.""",
     "Error analysis and model disagreement": """At a common predefined seed, exports identify agreement, shared errors, multilingual/BanglaBERT differences and CORA-BN fixes/regressions. Correctness means agreement with supplied labels. It does not certify that an answer or explanation is logically valid.""",
@@ -113,6 +115,9 @@ markdown("Primary implementation references", """- [BanglaBERT model card and re
 
 Capture model commit hashes and installed package versions from the run artifacts when preparing the paper's reproducibility appendix.""")
 
+# Stable cell IDs keep rebuilds byte-identical when sources are unchanged.
+for index, cell in enumerate(cells):
+    cell["id"] = f"cora-{index:03d}"
 notebook = nbformat.v4.new_notebook(cells=cells, metadata={
     "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
     "language_info": {"name": "python", "version": "3.12"},
@@ -129,6 +134,6 @@ for i, cell in enumerate(readback.cells):
         ast.parse(cell.source, filename=f"cell_{i}")
 report = {"nbformat": "passed", "python_ast": "passed", "numbered_sections": section_number,
           "cells": len(cells), "code_cells": sum(c.cell_type == "code" for c in cells),
-          "notebook": str(path)}
+          "notebook": str(path.relative_to(ROOT))}
 (BUILD / "structure_validation.json").write_text(json.dumps(report, indent=2))
 print(json.dumps(report, indent=2))

@@ -1,5 +1,5 @@
 {
-  "source_path": "/Users/mahabub/Desktop/XCommonsense-BN A Bangla Commonsense Reasoning Dat/Thesis Final Dataset-EXL.xlsx",
+  "source_path": "data/Thesis Final Dataset-EXL.xlsx",
   "source_sha256": "e59051f82d3d386207da13242438571f7c2fee3eb878d8735636803577ed3b07",
   "workbook_sheets": [
     "gsheet"
@@ -451,19 +451,6 @@
       "Explanation (Bangla)": "কারণ সমস্যায় সাহায্য প্রয়োজন।"
     }
   ],
-  "requested_tac_required_columns": [
-    "Sentence",
-    "Sentiment",
-    "Story with Violence",
-    "Story without Violence"
-  ],
-  "requested_tac_missing_columns": [
-    "Sentence",
-    "Sentiment",
-    "Story with Violence",
-    "Story without Violence"
-  ],
-  "task_compatibility": "This is a Bangla commonsense multiple-choice question-answering dataset. It does not contain racism/body-shaming labels or harsh/neutral narrative columns required by the supplied TAC-Bangla specification.",
   "audit_notes": [
     "Only the user-supplied workbook was inspected. No external dataset was searched or substituted.",
     "Source workbook was not modified.",
